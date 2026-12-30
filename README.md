@@ -125,22 +125,54 @@ Confirm email을 끄고 테스트 데이터만 사용하는 방법도 있습니�
 
 ### 배포본에서 확인한 공고 CRUD
 
-2026-12-30에 [Vercel 배포본](https://jobtrack.ilhyeon.com)에서 Chrome과 호스팅된 Supabase를 사용해 테스트 공고 한 건으로 확인했습니다.
+2026-12-30에 Chrome으로 [JobTrack 배포본](https://jobtrack.ilhyeon.com)에 접속해 ‘잡트랙 랩스 (시연용)’ 공고 한 건을 등록했습니다.
+아래 화면은 호스팅된 Supabase에 저장된 같은 공고를 조회·수정·삭제하는 과정입니다.
 
-| 동작 | 확인 결과 |
-| --- | --- |
-| 생성 · Create | 회사명·공고명·직무가 비어 있으면 제출이 차단됐습니다. 유효한 값을 저장하면 상세가 열리고 목록에 한 건이 추가됐습니다. |
-| 조회 · Read | 목록에서 공고를 열고 상세 화면을 새로고침해도 저장한 내용이 유지됐습니다. |
-| 수정 · Update | 제목 수정 후 상세에 새 값이 표시됐습니다. 단계를 ‘면접’으로 바꾸자 목록의 면접 건수가 갱신됐고, 중요 표시도 새로고침 후 유지됐습니다. |
-| 삭제 · Delete | 삭제를 취소하면 공고가 남았습니다. 삭제를 확정한 뒤 목록을 새로고침해도 해당 공고가 나타나지 않았습니다. |
+| 동작 | 확인 결과 | 배포 화면 |
+| --- | --- | --- |
+| 생성 · Create | 회사명·공고명·직무를 비우면 제출이 차단됐습니다. 세 항목을 입력하고 저장하자 전체 공고가 30건에서 31건으로 늘었습니다. | [필수값 오류](assets/screenshots/validation.png) · [등록 폼](assets/screenshots/create.png) |
+| 조회 · Read | 새로고침 후에도 ‘클라우드 엔지니어’의 지원 단계가 ‘관심’으로 유지됐습니다. 목록에서 같은 공고를 다시 열었습니다. | [등록 직후 상세](assets/screenshots/detail.png) |
+| 수정 · Update | 제목에 ‘(신입)’을 붙이고 지원 단계를 ‘면접’으로 바꿨습니다. 새로고침 후에도 변경한 제목·단계·메모와 중요 표시가 유지됐습니다. | [수정 폼](assets/screenshots/edit.png) · [저장 후 상세](assets/screenshots/updated.png) · [홈 중요도순](assets/screenshots/home.png) |
+| 삭제 · Delete | 삭제를 취소하면 공고가 남았습니다. 삭제를 확정하고 목록을 새로고침한 뒤 기존 공고 30건의 ID가 등록 전과 모두 일치하는지 확인했습니다. | [삭제 전](assets/screenshots/jobs.png) · [삭제 후](assets/screenshots/deleted.png) |
+
+**같은 기술 필터로 삭제 전후 비교**
+
+삭제 전과 삭제 후에 같은 `Grafana` 필터를 적용했습니다. 상단 건수는 전체 공고를 기준으로 하고, 아래 카드는 필터에 맞는 공고만 보여 줍니다.
+
+| 삭제 전 · 전체 31건, 면접 1건 | 삭제 후 · 전체 30건, 면접 0건 |
+| :---: | :---: |
+| ![Grafana 필터로 시연 공고 한 건이 표시된 내 공고 목록](assets/screenshots/jobs.png) | ![같은 필터에서 삭제 후 일치하는 공고가 없는 목록](assets/screenshots/deleted.png) |
+
+<details>
+<summary>등록과 수정 과정의 화면 6장 펼치기</summary>
+
+| 필수 항목 오류와 마감일 미리보기 | 홈에서 중요도순으로 정렬한 결과 |
+| :---: | :---: |
+| ![회사명, 공고명, 직무의 필수값 오류와 D-9 미리보기](assets/screenshots/validation.png) | ![중요도순으로 정렬한 홈의 첫 번째 카드](assets/screenshots/home.png) |
+| **등록 폼** | **수정 폼** |
+| ![클라우드 엔지니어 공고 등록 직전](assets/screenshots/create.png) | ![제목, 지원 단계, 중요 표시와 메모 수정](assets/screenshots/edit.png) |
+| **등록 후 상세** | **수정 후 상세** |
+| ![지원 단계가 관심인 최초 공고 상세](assets/screenshots/detail.png) | ![제목과 메모가 바뀌고 중요 표시와 면접 단계가 저장된 공고 상세](assets/screenshots/updated.png) |
+
+</details>
 
 ## 코드 구조와 React 동작
 
 - [pages](src/pages)는 경로별로 조회 결과에 맞는 화면을 구성하고 등록·수정 등 작업별 함수를 연결합니다.
-- [components](src/components)는 여러 화면에서 같은 표시·입력 동작을 담당합니다. 화면별 값과 이벤트 처리 함수는 props로 받습니다.
+- [components](src/components)는 여러 화면에서 공통으로 사용하는 폼, 카드, 상태 안내를 렌더링합니다.
 - [hooks](src/hooks)는 계정별 조회, 로딩·오류 상태, 재시도와 결과 갱신을 관리합니다. Supabase 호출은 [lib](src/lib)에 모았습니다.
 
 ### 공통 상태 UI와 재사용 컴포넌트
+
+표시 방식이나 입력 동작이 같으면 하나의 컴포넌트로 분리하고, 화면별 값과 이벤트 처리 함수는 props로 받습니다.
+아래 10개는 각각 두 개 이상의 소스 파일에서 사용합니다.
+
+| 역할 | 재사용 컴포넌트 | 개수 |
+| --- | --- | ---: |
+| 조회 상태 안내 | `Loading`, `ErrorState`, `EmptyState` | 3 |
+| 폼 입력과 제출 | `Button`, `FormField`, `JobForm` | 3 |
+| 공고 표시와 조작 | `JobCard`, `StageSelect`, `SkillTag`, `DeadlineBadge` | 4 |
+| **합계** | | **10** |
 
 홈·내 공고·상세·수정·관심 설정에서 같은 조회 상태를 처리합니다.
 배포 검증에서는 다섯 화면의 응답을 브라우저에서 지연시키고 403 오류를 모의한 뒤, 재시도해 실제 원격 데이터가 표시되는지 확인했습니다.
@@ -152,12 +184,24 @@ Confirm email을 끄고 테스트 데이터만 사용하는 방법도 있습니�
 | 빈 결과 | [EmptyState](src/components/EmptyState.tsx)가 홈에서는 첫 등록을 안내하고, 목록에서는 필터와 일치하는 공고가 없다고 알립니다. |
 | 성공 | 홈과 목록은 [JobCard](src/components/JobCard.tsx)로 공고를 표시합니다. 상세는 지원 단계와 메모를, 수정은 기존 값으로 채운 폼을 표시합니다. |
 
-### 폼의 props와 내부 state
+### 공고 수정 흐름과 폼의 props·state
 
-1. [JobEdit](src/pages/JobEdit.tsx)이 조회한 공고를 `initialValue`로, 갱신 함수를 `onSubmit`으로 [JobForm](src/components/JobForm.tsx)에 전달합니다. 등록 화면에서는 같은 폼이 빈 입력값으로 시작합니다.
-2. 폼은 `initialValue`로 `draft`를 초기화하고 입력할 때마다 해당 필드를 갱신합니다. 저장 시 공백만 남은 필수값과 잘못된 HTTP(S) 주소를 검사합니다. 오류가 있으면 [FormField](src/components/FormField.tsx)가 필드 아래에 이유를 표시하고 폼이 첫 오류로 초점을 옮깁니다.
-3. 검증을 통과하면 `pending`이 입력 영역과 [Button](src/components/Button.tsx)을 비활성화하고 ‘저장 중…’을 표시합니다. 처리 중인 요청이 있으면 추가 제출도 차단합니다.
-4. `onSubmit`이 성공하면 저장한 공고의 ID로 상세를 다시 엽니다. 실패하면 입력을 유지하고 재시도를 안내합니다.
+[JobEdit](src/pages/JobEdit.tsx)은 기존 공고를 `initialValue`로, 저장 함수를 `onSubmit`으로 [JobForm](src/components/JobForm.tsx)에 전달합니다.
+폼은 편집 중인 값을 내부 state인 `draft`에 보관합니다. 공고 제목을 바꾸고 저장하는 과정을 따라가 보세요.
+
+```mermaid
+flowchart TD
+    A["/jobs/:id/edit · JobEdit<br/>useJob(id)로 공고 조회"] --> B["JobForm<br/>initialValue로 draft 초기화"]
+    B --> C["제목 입력 · onChange<br/>draft.title 갱신"]
+    C --> D{"저장 시 검증"}
+    D -->|오류| E["필드별 오류 표시"]
+    D -->|통과| F["onSubmit → updateJob"]
+    F -->|저장 실패| G["입력 유지 및 재시도 안내"]
+    F -->|저장 성공| H["/jobs/:id · JobDetail<br/>재조회 후 새 제목 표시"]
+```
+
+- **검증** · 필수값이 공백이거나 입력한 URL이 올바른 HTTP(S) 주소가 아니면 [FormField](src/components/FormField.tsx)가 오류를 표시하고 폼이 첫 오류로 초점을 옮깁니다.
+- **저장 중** · [updateJob](src/lib/jobs.ts)이 Supabase의 공고를 갱신하는 동안 `pending`으로 입력 영역과 [Button](src/components/Button.tsx)을 비활성화하고 ‘저장 중…’을 표시합니다. 처리 중인 요청이 있으면 추가 제출도 차단합니다.
 
 ### 조회 훅과 재시도
 

@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { getSupabase } from './supabase'
+import { getSupabase } from './client'
 
 afterEach(() => vi.unstubAllEnvs())
 

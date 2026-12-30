@@ -75,6 +75,27 @@ test('accepts skill links from other screens', async () => {
   expect(screen.queryByText(cloud.title)).toBeNull()
 })
 
+test('keeps a matching skill visible when expanding and collapsing a long tag list', async () => {
+  const skills = ['AWS', 'Linux', 'SQL', 'Java', 'Git', 'Python', 'Go', 'Docker', 'Terraform']
+  vi.mocked(listJobs).mockResolvedValue([{ ...cloud, skills }])
+  showJobs('/jobs?skill=terraform')
+  expect(await screen.findByRole('button', { name: 'Terraform' })).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: /1개 더 보기/ }))
+  expect(screen.getByRole('button', { name: 'Docker' })).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: '기술 접기' }))
+  expect(screen.queryByRole('button', { name: 'Docker' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Terraform' })).toBeDefined()
+})
+
+test('matches skill links from demand comparisons using the same tag normalization', async () => {
+  vi.mocked(listJobs).mockResolvedValue([cloud, { ...web, skills: ['terraform'] }])
+  showJobs('/jobs?' + new URLSearchParams({ skill: 'terraform', role: cloud.role }))
+  expect(await screen.findByText(cloud.title)).toBeDefined()
+  expect(screen.queryByText(web.title)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '필터' }))
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '기술' }).value).toBe('Terraform')
+})
+
 test('hides both cards and their counts immediately when switching accounts', async () => {
   const { rerender } = render(<MemoryRouter><Jobs /></MemoryRouter>)
   expect(await screen.findByRole('button', { name: '전체 2' })).toBeDefined()

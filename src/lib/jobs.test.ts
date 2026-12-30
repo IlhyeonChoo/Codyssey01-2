@@ -9,7 +9,7 @@ const client = createClient('https://example.invalid', 'test', {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 
-vi.mock('./supabase', () => ({ getSupabase: () => client }))
+vi.mock('../providers/supabase/client', () => ({ getSupabase: () => client }))
 
 const job = makeJob()
 const session = vi.spyOn(client.auth, 'getSession')

@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
-import type { User } from '@supabase/supabase-js'
-import { getSupabase } from '../lib/supabase'
+import { subscribeAccount, type Account } from '../providers'
 
 type AuthState = {
-  user: User | null
+  user: Account | null
   loading: boolean
   error: string | null
 }
@@ -22,15 +21,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true
     try {
-      // INITIAL_SESSION and all subsequent changes use the same subscription.
-      const { data } = getSupabase().auth.onAuthStateChange((_, session) => {
-        if (!active) return
-        const user = session?.user
-        setState({ user: user && !user.is_anonymous ? user : null, loading: false, error: null })
+      const unsubscribe = subscribeAccount(user => {
+        if (active) setState({ user, loading: false, error: null })
       })
       return () => {
         active = false
-        data.subscription.unsubscribe()
+        unsubscribe()
       }
     } catch (error) {
       setState({

@@ -1,0 +1,40 @@
+{
+  "source": "sample",
+  "backup_date": null,
+  "roles": [
+    {
+      "code": "cloud_engineer",
+      "role": "클라우드 엔지니어",
+      "total_postings": 40,
+      "skills": [
+        { "skill": "AWS", "postings": 32 },
+        { "skill": "Linux", "postings": 28 },
+        { "skill": "Kubernetes", "postings": 25 },
+        { "skill": "Docker", "postings": 21 },
+        { "skill": "CI/CD", "postings": 19 },
+        { "skill": "Terraform", "postings": 16 },
+        { "skill": "Python", "postings": 12 },
+        { "skill": "Prometheus", "postings": 10 },
+        { "skill": "Ansible", "postings": 8 },
+        { "skill": "Grafana", "postings": 7 }
+      ]
+    },
+    {
+      "code": "ai_engineer",
+      "role": "AI 엔지니어",
+      "total_postings": 50,
+      "skills": [
+        { "skill": "Python", "postings": 38 },
+        { "skill": "PyTorch", "postings": 26 },
+        { "skill": "LLM", "postings": 22 },
+        { "skill": "SQL", "postings": 19 },
+        { "skill": "Docker", "postings": 17 },
+        { "skill": "RAG", "postings": 15 },
+        { "skill": "TensorFlow", "postings": 13 },
+        { "skill": "AWS", "postings": 11 },
+        { "skill": "FastAPI", "postings": 9 },
+        { "skill": "MLflow", "postings": 6 }
+      ]
+    }
+  ]
+}

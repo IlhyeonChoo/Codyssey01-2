@@ -10,7 +10,7 @@ const auth = vi.hoisted(() => ({
   signUp: vi.fn(),
   signOut: vi.fn(),
 }))
-vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ auth }) }))
+vi.mock('../providers/supabase/client', () => ({ getSupabase: () => ({ auth }) }))
 
 vi.mock('../pages/Jobs', () => ({
   Jobs() {
@@ -122,7 +122,7 @@ test('unknown routes remain public', () => {
 
 vi.mock('../pages/Home', () => ({ Home: () => <h1>홈</h1> }))
 
-test.each(['/', '/jobs', '/jobs/new', '/jobs/42', '/jobs/42/edit', '/interests'])(
+test.each(['/', '/jobs', '/jobs/new', '/jobs/42', '/jobs/42/edit', '/interests', '/skills'])(
   'requires a session for %s',
   async path => {
     start(path)
@@ -152,4 +152,10 @@ test('does not pass a private URL to the next session after signing out', async 
   await screen.findByRole('heading', { name: '로그인' })
   session('bob')
   await screen.findByRole('heading', { name: '홈' })
+})
+
+test('returns to a protected skills comparison after login', async () => {
+  start('/login', { from: '/skills?role=cloud_engineer' })
+  session('alice')
+  expect(await screen.findByText('/skills?role=cloud_engineer')).toBeDefined()
 })

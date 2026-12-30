@@ -1,0 +1,196 @@
+"""Integration tests for an empty, isolated PostgreSQL test database."""
+
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from worker import run
+
+TEST_DATABASE = os.environ.get("JOBTRACK_TEST_DATABASE_URL")
+
+
+@unittest.skipUnless(TEST_DATABASE, "Requires a disposable PostgreSQL database")
+class QueueTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import psycopg
+
+        self.enterContext(patch.dict(os.environ, BEDROCK_MOCK="1", USAGE_LOG="off"))
+        self.db = psycopg.connect(TEST_DATABASE)
+        self.addCleanup(self.db.close)  # No commit, including on success.
+        if self.scalar("select exists (select from public.jobs)"):
+            self.fail("Use an empty test database")
+        self.a, self.b = uuid4(), uuid4()
+        self.db.execute(
+            "insert into auth.users(id) values (%s), (%s)", (self.a, self.b)
+        )
+        self.body = "[자격요건]\nAWS, Linux, Kubernetes"
+        self.role = "클라우드 엔지니어"
+
+    def scalar(self, sql, args=()):
+        return self.db.execute(sql, args).fetchone()[0]
+
+    def account(self, owner) -> None:
+        self.db.execute(
+            "select set_config('request.jwt.claims', "
+            "json_build_object('sub', %s::uuid, 'is_anonymous', false)::text, true)",
+            (owner,),
+        )
+
+    def queue(self, owner, owned, shared=False):
+        self.account(owner)
+        self.db.execute(
+            "insert into public.profiles(owned_skills) values (%s)", (owned,)
+        )
+        job = self.scalar(
+            "insert into public.jobs(posting_id, company, title, role, text, memo) "
+            "values ('same-id','Test','Role',%s,%s,'private') returning id",
+            (self.role, self.body),
+        )
+        self.request(job)
+        if shared:
+            # Only the trusted source importer can mark an unedited source.
+            self.db.execute(
+                "update jobtrack_private.requests set shared=true where job_id=%s",
+                (job,),
+            )
+        return job
+
+    def request(self, job):
+        self.scalar(
+            "select public.request_analysis(id, updated_at) "
+            "from public.jobs where id=%s",
+            (job,),
+        )
+
+    def read(self, job):
+        return self.scalar(
+            "select public.read_analysis(id, updated_at) from public.jobs where id=%s",
+            (job,),
+        )
+
+    def process(self):
+        return run.process_one(self.db, "sample")
+
+    def test_shared_source_profiles_and_private_copy(self) -> None:
+        with patch.object(run, "extract", wraps=run.extract) as extract:
+            first = self.queue(self.a, ["AWS", "Linux"], shared=True)
+            self.assertTrue(self.process())
+            extract.assert_called_once_with(self.body, "same-id")
+            result = self.read(first)
+            self.assertEqual(result["status"], "ready")
+            self.assertEqual(result["recommendation_status"], "ready")
+            self.assertTrue(result["courses"])
+            self.assertEqual({c["skill"] for c in result["courses"]}, {"Kubernetes"})
+            self.assertTrue(all(s["evidence"] in self.body for s in result["skills"]))
+            second = self.queue(self.b, ["Kubernetes"], shared=True)
+            self.assertTrue(self.process())
+            other = self.read(second)
+            self.assertEqual(other["skills"], result["skills"])
+            self.assertNotEqual(other["courses"], result["courses"])
+            self.db.execute(
+                "update public.profiles set owned_skills='{}' where user_id=%s",
+                (self.b,),
+            )
+            self.assertEqual(self.read(second)["courses"], [])
+            self.assertTrue(self.process())
+            self.account(self.a)
+            self.assertEqual(result, self.read(first))
+            self.db.execute(
+                "update public.jobs set memo='changed' where id=%s", (first,)
+            )
+            self.request(first)
+            self.assertFalse(self.process())
+            self.assertEqual(extract.call_count, 1)
+            self.db.execute(
+                "update public.jobs set text='Docker' where id=%s", (first,)
+            )
+            self.assertEqual(self.read(first)["status"], "pending")
+            self.assertTrue(self.process())
+            self.assertEqual(extract.call_count, 2)
+            self.db.execute(
+                "update public.jobs set text=%s where id=%s", (self.body, first)
+            )
+            self.assertTrue(self.process())
+            self.assertEqual(extract.call_count, 3)
+            self.db.execute("update public.jobs set text='' where id=%s", (first,))
+            self.assertIsNone(self.read(first))
+            self.assertFalse(self.process())
+
+    def test_private_results_and_failures(self) -> None:
+        first = self.queue(self.a, None)
+        with patch.object(run, "extract", side_effect=TimeoutError):
+            self.assertTrue(self.process())
+        self.assertEqual(self.read(first)["status"], "failed")
+        self.request(first)
+        self.assertTrue(self.process())
+        self.assertEqual(self.read(first)["recommendation_status"], "unconfigured")
+        second = self.queue(self.b, [])
+        with patch.object(run, "extract", wraps=run.extract) as extract:
+            with patch.object(run, "recommend", side_effect=TimeoutError):
+                self.assertTrue(self.process())
+            self.assertEqual(self.read(second)["recommendation_status"], "failed")
+            self.assertEqual(self.read(second)["status"], "ready")
+            self.request(second)
+            self.assertTrue(self.process())
+            self.assertEqual(extract.call_count, 1)
+        self.assertEqual(
+            self.scalar("select count(*) from jobtrack_private.extractions"), 2
+        )
+        self.db.execute("delete from public.jobs where id=%s", (second,))
+        self.assertEqual(
+            self.scalar("select count(*) from jobtrack_private.extractions"), 1
+        )
+
+    def test_lease_expiry_and_stale_result_after_edit(self) -> None:
+        job = self.queue(self.a, [])
+        work = self.scalar("select jobtrack_private.claim('sample')")
+        self.assertNotIn("memo", work)
+        self.assertFalse(self.process())
+        self.db.execute(
+            "update jobtrack_private.requests "
+                    "set leased_until=now()-interval '1 hour'"
+        )
+        newer = self.scalar("select jobtrack_private.claim('sample')")
+        self.assertNotEqual(work["lease"], newer["lease"])
+        self.db.execute("update public.jobs set text='Linux' where id=%s", (job,))
+        for stale in (work, newer):
+            self.assertFalse(
+                self.scalar(
+                    "select jobtrack_private.finish(%s,'sample','[]','empty','[]')",
+                    (stale["lease"],),
+                )
+            )
+        self.assertTrue(self.process())
+        self.assertEqual([s["normalized"] for s in self.read(job)["skills"]], ["Linux"])
+
+    def test_expired_worker_cannot_publish_or_cross_modes(self) -> None:
+        job = self.queue(self.a, ["AWS"])
+        self.assertIsNone(self.scalar("select jobtrack_private.claim('live')"))
+        work = self.scalar("select jobtrack_private.claim('sample')")
+        for mode in ("live", "sample"):
+            if mode == "sample":
+                self.db.execute(
+                    "update jobtrack_private.requests "
+                    "set leased_until=now()-interval '1 second'"
+                )
+            self.assertFalse(
+                self.scalar(
+                    "select jobtrack_private.finish(%s,%s,'[]','empty','[]')",
+                    (work["lease"], mode),
+                )
+            )
+        self.assertTrue(self.process())
+        self.db.execute("update public.profiles set owned_skills = '{}'")
+        self.assertIsNone(self.scalar("select jobtrack_private.claim('live')"))
+        self.assertTrue(self.process())
+        self.assertEqual(self.read(job)["mode"], "sample")
+        self.scalar(
+            "select public.request_analysis(id, updated_at, 'live') "
+            "from public.jobs where id=%s",
+            (job,),
+        )
+        self.assertEqual(self.read(job)["status"], "pending")
+        self.assertEqual(self.read(job)["skills"], [])
+        self.assertFalse(self.process())
+        self.assertIsNotNone(self.scalar("select jobtrack_private.claim('live')"))

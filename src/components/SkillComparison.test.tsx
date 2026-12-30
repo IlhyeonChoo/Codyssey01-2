@@ -12,6 +12,7 @@ const { useAnalysis, request, reload } = vi.hoisted(() => ({
 }))
 
 vi.mock('../hooks/useAnalysis', () => ({ useAnalysis }))
+vi.mock('../lib/analysisMode', () => ({ workerEnabled: true, analysisMode: 'local' }))
 
 afterEach(() => vi.resetAllMocks())
 
@@ -33,8 +34,8 @@ const analysis: Analysis = {
   courses: [course],
 }
 
-function show(data: Analysis | null, text = 'AWS 경험 필수', error: string | null = null) {
-  useAnalysis.mockReturnValue({ data, request, reload, loading: false, error })
+function show(data: Analysis | null, text = 'AWS 경험 필수', error: string | null = null, mode: Analysis['mode'] = data?.mode ?? 'sample') {
+  useAnalysis.mockReturnValue({ data, mode, request, reload, loading: false, error })
   render(<MemoryRouter><SkillComparison job={makeJob({ text })} /></MemoryRouter>)
 }
 
@@ -44,12 +45,53 @@ test('skips the hook and the opt-in when there is no text', () => {
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-test('only requests extraction after an explicit opt-in', () => {
-  show(null)
+test.each([
+  ['클라우드 엔지니어', '?job=cloud_engineer'],
+  ['cloud_engineer', '?job=cloud_engineer'],
+  ['AI 엔지니어', '?job=ai_engineer'],
+  ['ai_engineer', '?job=ai_engineer'],
+  ['AI 엔지니어 인턴', ''],
+  ['ai_engineer&next=https://example.org/', ''],
+  ['//example.org/', ''],
+])('links to SkillPath with only an allowlisted job code for %s', (role, query) => {
+  const job = makeJob({ role, text: '공고 본문', memo: '개인 메모' })
+  useAnalysis.mockReturnValue({ data: null, request, loading: false, error: null })
+  render(<MemoryRouter><SkillComparison job={job} /></MemoryRouter>)
+  const link = screen.getByRole('link', { name: 'SkillPath에서 학습 상담', description: /별도 로그인과 사용자 인증/ })
+  expect(link.getAttribute('href')).toBe('https://skillpath.ilhyeon.com/' + query)
+  expect(link.getAttribute('target')).toBe('_blank')
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(link.getAttribute('referrerpolicy')).toBe('no-referrer')
   expect(request).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['sample', /SkillPath 모의 분석/],
+  ['local', /공고 본문을 개인 GPU 서버로.*서버에 저장된 과정 목록/],
+  ['live', /AWS Bedrock/],
+] as const)('discloses %s processing before explicit opt-in', (mode, notice) => {
+  show(null, 'AWS', null, mode)
+  expect(request).not.toHaveBeenCalled()
+  expect(screen.getByText(notice)).toBeDefined()
+  if (mode !== 'local') expect(screen.queryByText(/개인 GPU 서버/)).toBeNull()
   expect(screen.getByText(/개인 메모는 전송하지 않아요/)).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: '분석 요청' }))
   expect(request).toHaveBeenCalledOnce()
+})
+
+test('offers no analysis action before the account mode is confirmed', () => {
+  show(null, 'AWS', null, null)
+  expect(screen.queryByRole('button', { name: '분석 요청' })).toBeNull()
+  expect(screen.queryByText(/모의 분석|개인 GPU 서버|AWS Bedrock/)).toBeNull()
+})
+
+test('labels local results even when no skills are missing', () => {
+  show({
+    ...analysis, mode: 'local', owned_skills: ['AWS', 'Linux', 'Kubernetes'],
+    recommendation_status: 'empty', courses: [],
+  })
+  expect(screen.getByText('개인 GPU 서버 · AI 분석')).toBeDefined()
+  expect(screen.queryByText(/모의 분석|AWS Bedrock/)).toBeNull()
 })
 
 test('shows the sample label, original evidence, skill counts and course order', () => {

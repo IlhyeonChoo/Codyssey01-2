@@ -1,7 +1,8 @@
+import { useId } from 'react'
 import { Link } from 'react-router'
 import { useAnalysis } from '../hooks/useAnalysis'
 import { useProfile } from '../hooks/useProfile'
-import { analysisMode, workerEnabled } from '../lib/analysisMode'
+import { workerEnabled, type AnalysisMode } from '../lib/analysisMode'
 import { skillKey, uniqueSkills } from '../lib/demand'
 import { compareSkills, type Analysis, type ComparedSkill, type Course } from '../lib/gap'
 import type { Job } from '../lib/jobs'
@@ -10,6 +11,23 @@ import { Loading } from './Loading'
 import styles from './SkillComparison.module.css'
 
 type Match = Pick<ComparedSkill, 'normalized' | 'owned'> & { evidence?: string }
+
+export function SkillPathLink({ role }: { role: string }) {
+  const hint = useId()
+  const url = new URL('https://skillpath.ilhyeon.com/')
+  if (role === '클라우드 엔지니어' || role === 'cloud_engineer') url.searchParams.set('job', 'cloud_engineer')
+  if (role === 'AI 엔지니어' || role === 'ai_engineer') url.searchParams.set('job', 'ai_engineer')
+
+  return (
+    <div className={styles.consultation}>
+      <a href={url.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+        aria-describedby={hint}>
+        SkillPath에서 학습 상담 <span aria-hidden="true">↗</span>
+      </a>
+      <span id={hint} className="muted">새 창에서 별도 로그인과 사용자 인증이 필요해요.</span>
+    </div>
+  )
+}
 
 function RequirementGroup({ label, skills }: { label: string; skills: Match[] }) {
   if (!skills.length) return <h3 className={styles.none}>{label} <span>요건 없음</span></h3>
@@ -85,18 +103,24 @@ function Recommendations({ data, retry }: { data: Analysis; retry: () => void })
   )
 }
 
+function analysisNotice(mode: AnalysisMode) {
+  if (mode === 'live') return '본문과 추천에 필요한 부족 기술을 AWS Bedrock에서 처리해요.'
+  if (mode === 'local') {
+    return '공고 본문을 개인 GPU 서버로 보내 AI가 분석해요. 교육과정은 서버에 저장된 과정 목록에서 추천해요.'
+  }
+  return 'SkillPath 모의 분석으로 서버에서 처리해요.'
+}
+
 function AnalysisResults({ job }: { job: Job }) {
-  const { data, loading, error, reload, request } = useAnalysis(job)
+  const { data, mode, loading, error, reload, request } = useAnalysis(job)
   if (error) return <ErrorState message={error} onRetry={reload} />
-  if (loading && !data) return <Loading label="분석 결과를 불러오는 중…" />
+  if (!mode || loading) return <Loading label="분석 결과를 불러오는 중…" />
   if (!data) {
     return (
       <div className={styles.request}>
         <div>
           <strong>필수·우대 기술을 추출하고 내 보유 기술에 맞는 AWS 과정을 찾아요.</strong>
-          <p>{analysisMode === 'live'
-            ? '본문과 추천에 필요한 부족 기술을 AWS Bedrock에서 처리해요.'
-            : 'SkillPath 모의 분석으로 서버에서 처리해요.'}</p>
+          <p>{analysisNotice(mode)}</p>
           <p className="muted">
             분석 권한이 있는 본문만 요청해 주세요. 본문 수정 시 다시 분석하며 개인 메모는 전송하지 않아요.
           </p>
@@ -105,16 +129,18 @@ function AnalysisResults({ job }: { job: Job }) {
       </div>
     )
   }
-  if (data.status === 'failed') return <ErrorState message="공고 분석 실패" onRetry={request} />
+  if (data.status === 'failed') return <ErrorState message={`공고 분석 실패. ${analysisNotice(mode)}`} onRetry={request} />
   const comparison = compareSkills(data)
   if (!comparison) return <Loading label="분석 대기 중이에요. 이 화면을 나중에 다시 열어도 돼요." />
   const { required, preferred, uncertain } = comparison
   const missing = [...required, ...preferred].filter(skill => skill.owned === false)
+  const badge = data.mode === 'sample' ? 'SkillPath 모의 분석·추천'
+    : data.mode === 'local' ? '개인 GPU 서버 · AI 분석' : null
   return (
     <>
-      {(data.mode === 'sample' || data.owned_skills === null || missing.length > 0) && (
+      {(badge || data.owned_skills === null || missing.length > 0) && (
         <div className={styles.highlights}>
-          {data.mode === 'sample' && <span className={styles.sample}>SkillPath 모의 분석·추천</span>}
+          {badge && <span className={styles.modeBadge}>{badge}</span>}
           {data.owned_skills === null && <strong>보유 기술 입력 필요</strong>}
           {missing.length > 0 && (
             <p><strong>먼저 채울 기술</strong> {missing.map(skill => skill.normalized).join(', ')}</p>
@@ -177,6 +203,7 @@ export function SkillComparison({ job }: { job: Job }) {
       {!workerEnabled ? <TagComparison job={job} /> : job.text.trim() ? <AnalysisResults job={job} /> : (
         <p className="muted">공고 수정에서 본문을 입력하면 요구 기술을 분석할 수 있어요.</p>
       )}
+      <SkillPathLink role={job.role} />
     </section>
   )
 }

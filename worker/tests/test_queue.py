@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from worker import run
@@ -25,6 +25,10 @@ class QueueTests(unittest.TestCase):
         self.a, self.b = uuid4(), uuid4()
         self.db.execute(
             "insert into auth.users(id) values (%s), (%s)", (self.a, self.b)
+        )
+        self.db.execute(
+            "insert into jobtrack_private.local_analysis_users(user_id) values (%s)",
+            (self.a,),
         )
         self.body = "[자격요건]\nAWS, Linux, Kubernetes"
         self.role = "클라우드 엔지니어"
@@ -58,11 +62,11 @@ class QueueTests(unittest.TestCase):
             )
         return job
 
-    def request(self, job):
+    def request(self, job, mode="sample"):
         self.scalar(
-            "select public.request_analysis(id, updated_at) "
+            "select public.request_analysis(id, updated_at, %s) "
             "from public.jobs where id=%s",
-            (job,),
+            (mode, job),
         )
 
     def read(self, job):
@@ -98,6 +102,79 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual(result["recommendation_status"], "empty")
                 self.assertEqual(result["courses"], [])
             extract.assert_not_called()
+
+    def test_revoked_local_request_is_skipped_without_blocking_sample(self) -> None:
+        first = self.queue(self.a, [])
+        self.request(first, "local")
+        self.db.execute(
+            "delete from jobtrack_private.local_analysis_users where user_id=%s",
+            (self.a,),
+        )
+        self.assertFalse(self.scalar("select public.can_use_local_analysis()"))
+        second = self.queue(self.b, [])
+        gpu = Mock()
+        self.assertIsNone(run.process_one(self.db, "local", gpu))
+        gpu.extract.assert_not_called()
+        self.assertEqual(self.process(), "finished")
+        self.assertEqual(self.read(second)["mode"], "sample")
+        self.account(self.a)
+        self.request(first)
+        self.assertEqual(self.process(), "finished")
+        self.assertEqual(self.read(first)["mode"], "sample")
+
+    def test_local_gpu_receives_only_the_body_and_reuses_verified_skills(self) -> None:
+        job = self.queue(self.a, ["AWS", "Linux"])
+        self.request(job, "local")
+        gpu = Mock()
+        gpu.extract.return_value = [
+            {
+                "raw": name,
+                "normalized": name,
+                "type": "required",
+                "evidence": "AWS, Linux, Kubernetes",
+                "confidence": "high",
+            }
+            for name in ("Kubernetes", "Docker")
+        ]
+        self.assertEqual(run.process_one(self.db, "local", gpu), "finished")
+        result = self.read(job)
+        self.assertEqual([s["normalized"] for s in result["skills"]], ["Kubernetes"])
+        self.assertEqual(result["recommendation_status"], "ready")
+        self.db.execute(
+            "update public.profiles set owned_skills='{Kubernetes}' where user_id=%s",
+            (self.a,),
+        )
+        self.assertEqual(run.process_one(self.db, "local", gpu), "finished")
+        self.assertEqual(self.read(job)["recommendation_status"], "empty")
+        gpu.extract.assert_called_once_with(self.body)
+
+    def test_local_inference_uses_an_independent_cache_and_lease(self) -> None:
+        job = self.queue(self.a, ["AWS"])
+        self.assertIsNone(self.scalar("select jobtrack_private.claim('local')"))
+        self.assertEqual(self.process(), "finished")
+        original = self.read(job)["skills"]
+        self.assertTrue(original)
+
+        self.request(job, "local")
+        self.assertEqual(self.read(job)["skills"], [])
+        for mode in ("sample", "live"):
+            self.assertIsNone(self.scalar("select jobtrack_private.claim(%s)", (mode,)))
+        work = self.scalar("select jobtrack_private.claim('local')")
+        self.assertEqual(work["text"], self.body)
+        self.assertIsNone(work["skills"])
+        self.assertNotIn("memo", work)
+        finish = "select jobtrack_private.finish(%s,%s,'[]','empty','[]')"
+        for mode in ("sample", "live"):
+            self.assertFalse(self.scalar(finish, (work["lease"], mode)))
+        self.assertTrue(self.scalar(finish, (work["lease"], "local")))
+        self.assertEqual(self.read(job)["mode"], "local")
+        self.assertEqual(self.read(job)["status"], "ready")
+
+        for mode, expected in (("sample", original), ("local", [])):
+            self.request(job, mode)
+            work = self.scalar("select jobtrack_private.claim(%s)", (mode,))
+            self.assertIsNone(work["text"])
+            self.assertEqual(work["skills"], expected)
 
     def test_shared_source_profiles_and_private_copy(self) -> None:
         with patch.object(run, "extract", wraps=run.extract) as extract:

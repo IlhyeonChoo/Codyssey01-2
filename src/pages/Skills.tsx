@@ -3,9 +3,9 @@ import { Link, useLocation, useSearchParams } from 'react-router'
 import { Button } from '../components/Button'
 import { ErrorState } from '../components/ErrorState'
 import { Loading } from '../components/Loading'
+import { SkillPathLink } from '../components/SkillComparison'
 import { useJobs } from '../hooks/useJobs'
 import { useProfile } from '../hooks/useProfile'
-import { tabProfile } from '../lib/analysisMode'
 import { compareDemand, parseDemand, skillKey, uniqueSkills, type Demand } from '../lib/demand'
 import { roleLabel } from '../lib/roles'
 import styles from './Skills.module.css'
@@ -40,20 +40,23 @@ function useDemand() {
 }
 
 type EditorProps = {
-  owned: string[] | null
-  save: (skills: string[] | null) => Promise<void>
+  profile: ReturnType<typeof useProfile>
   suggestions: string[]
 }
 
-function SkillEditor({ owned, save, suggestions }: EditorProps) {
+function SkillEditor({ profile, suggestions }: EditorProps) {
+  const { data: owned, recoverable, submission, save } = profile
+  const pending = submission?.status === 'pending'
   const location = useLocation()
   const input = useRef<HTMLTextAreaElement>(null)
-  const [draft, setDraft] = useState(owned?.join(', ') ?? '')
+  const [draft, setDraft] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
-  const [status, setStatus] = useState<'editing' | 'pending' | 'saved' | 'failed'>('editing')
-  const pending = status === 'pending'
-  const skills = uniqueSkills(draft.split(/[,\n]/))
+  const [status, setStatus] = useState<'editing' | 'saved' | 'failed' | null>(null)
+  const failed = status === 'failed' || (status === null && submission?.status === 'failed')
+  const value = draft ?? (submission?.skills ?? owned)?.join(', ') ?? ''
+  const skills = uniqueSkills(value.split(/[,\n]/))
   const selected = new Set(skills.map(skillKey))
+  const extras = recoverable.filter(skill => !selected.has(skillKey(skill)))
 
   useEffect(() => {
     if (location.hash === '#owned') input.current?.focus()
@@ -73,10 +76,10 @@ function SkillEditor({ owned, save, suggestions }: EditorProps) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
-    setStatus('pending')
+    setStatus('editing')
     try {
       await save(skills)
-      setDraft(skills.join(', '))
+      setDraft(null)
       setStatus('saved')
     } catch {
       setStatus('failed')
@@ -90,9 +93,17 @@ function SkillEditor({ owned, save, suggestions }: EditorProps) {
         <span>{owned === null ? '미입력' : `${owned.length}개 보유`}</span>
       </div>
       <p id="skill-help" className="muted">쉼표로 구분해 입력하거나 기술을 선택하세요. 모든 직무에 적용돼요.</p>
-      {tabProfile && <p className={styles.notice}>보유 기술은 이 탭에만 저장돼요. 로그아웃하거나 탭을 닫으면 사라져요.</p>}
+      {extras.length > 0 && (
+        <div className={styles.notice}>
+          <p>이 탭에만 저장된 기술이 있어요. 가져온 뒤 보유 기술을 저장하면 계정에 추가돼요.</p>
+          <p>{extras.join(', ')}</p>
+          <Button type="button" disabled={pending} onClick={() => edit([...skills, ...extras].join(', '))}>
+            임시 기술 가져오기
+          </Button>
+        </div>
+      )}
       <textarea ref={input} id="owned" rows={2} aria-describedby="skill-help" disabled={pending}
-        placeholder="예) AWS, Linux" value={draft} onChange={event => edit(event.target.value)} />
+        placeholder="예) AWS, Linux" value={value} onChange={event => edit(event.target.value)} />
       {suggestions.length > 0 && (
         <div className={styles.tags} role="group" aria-label="직무별 기술 선택">
           {(expanded ? suggestions : suggestions.slice(0, 8)).map(skill => (
@@ -109,7 +120,7 @@ function SkillEditor({ owned, save, suggestions }: EditorProps) {
       {!skills.length && <small className="muted">비워 두고 저장하면 보유 기술이 0개로 기록돼요.</small>}
       <Button pending={pending}>보유 기술 저장</Button>
       {status === 'saved' && <p role="status">보유 기술을 저장했어요.</p>}
-      {status === 'failed' && <p role="alert" className="error">저장하지 못했어요. 다시 시도해 주세요.</p>}
+      {failed && <p role="alert" className="error">저장하지 못했어요. 다시 시도해 주세요.</p>}
     </form>
   )
 }
@@ -181,11 +192,12 @@ export function Skills() {
             ? '보유 기술을 저장하면 내 공고에서 요구하는 기술 중 학습 후보를 확인할 수 있어요.'
             : '내 공고에서 요구하는 기술 중 아직 보유하지 않은 기술을 학습 후보로 표시해요.'}
         </p>
+        <SkillPathLink role={role} />
       </section>
       <div className={styles.columns}>
         {profile.loading ? <Loading label="보유 기술을 불러오는 중…" />
           : profile.error ? <ErrorState message={profile.error} onRetry={profile.reload} />
-          : <SkillEditor owned={profile.data} save={profile.save} suggestions={rows.map(row => row.skill)} />}
+          : <SkillEditor profile={profile} suggestions={rows.map(row => row.skill)} />}
         {jobs.loading ? <Loading label="공고를 불러오는 중…" />
           : jobs.error ? <ErrorState message={jobs.error} onRetry={jobs.reload} />
           : (

@@ -113,6 +113,62 @@ test('returns focus to the mobile menu button when pressing Escape', () => {
   expect(document.activeElement).toBe(menu)
 })
 
+test('recovers only missing tab skills into the draft and waits for a successful save', async () => {
+  const { fetchProfile, saveProfile } = await import('./providers')
+  const key = 'jobtrack:tab-profile'
+  const oldValue = JSON.stringify({ owner: 'router-user', skills: ['aws', 'Git', 'git'] })
+  sessionStorage.setItem(key, oldValue)
+  vi.mocked(fetchProfile).mockResolvedValueOnce(['AWS', 'Linux'])
+  vi.mocked(saveProfile).mockClear().mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValueOnce(['AWS', 'Linux', 'Docker', 'Git'])
+  renderPath('/skills')
+  const input = await screen.findByDisplayValue('AWS, Linux')
+  fireEvent.change(input, { target: { value: 'AWS, Linux, Docker' } })
+  fireEvent.click(screen.getByRole('button', { name: '임시 기술 가져오기' }))
+  expect(screen.getByDisplayValue('AWS, Linux, Docker, Git')).toBeDefined()
+  expect(saveProfile).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '보유 기술 저장' }))
+  await screen.findByText(/저장하지 못했어요/)
+  expect(sessionStorage.getItem(key)).toBe(oldValue)
+  expect(screen.getByDisplayValue('AWS, Linux, Docker, Git')).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: '보유 기술 저장' }))
+  await screen.findByText(/보유 기술을 저장했어요/)
+  expect(saveProfile).toHaveBeenLastCalledWith('router-user', ['AWS', 'Linux', 'Docker', 'Git'])
+  expect(sessionStorage.getItem(key)).toBeNull()
+  expect(screen.queryByRole('button', { name: '임시 기술 가져오기' })).toBeNull()
+})
+
+test.each(['success', 'failure'])('retains an in-flight save across navigation on %s', async outcome => {
+  const { fetchProfile, saveProfile } = await import('./providers')
+  let resolve!: (skills: string[]) => void
+  let reject!: (error: Error) => void
+  const request = new Promise<string[]>((accept, fail) => { resolve = accept; reject = fail })
+  vi.mocked(fetchProfile).mockResolvedValueOnce(['AWS'])
+  vi.mocked(saveProfile).mockClear().mockReturnValueOnce(request)
+  renderPath('/skills')
+  const input = await screen.findByDisplayValue('AWS')
+  fireEvent.change(input, { target: { value: 'Linux' } })
+  fireEvent.click(screen.getByRole('button', { name: '보유 기술 저장' }))
+  const menu = within(screen.getByRole('navigation'))
+  fireEvent.click(menu.getByRole('link', { name: '내 공고' }))
+  await screen.findByRole('heading', { name: '내 공고' })
+  fireEvent.click(within(screen.getByRole('navigation')).getByRole('link', { name: '역량 비교' }))
+  const pending = await screen.findByRole<HTMLButtonElement>('button', { name: '저장 중…' })
+  expect(pending.disabled).toBe(true)
+  expect(screen.getByDisplayValue<HTMLTextAreaElement>('Linux').disabled).toBe(true)
+  fireEvent.click(pending)
+  expect(saveProfile).toHaveBeenCalledTimes(1)
+  if (outcome === 'success') {
+    resolve(['Linux'])
+    await within(screen.getByRole('banner')).findByText('Linux')
+  } else {
+    reject(new Error('network'))
+    await screen.findByText(/저장하지 못했어요/)
+    expect(within(screen.getByRole('banner')).getByText('AWS')).toBeDefined()
+  }
+  expect(screen.getByDisplayValue<HTMLTextAreaElement>('Linux').disabled).toBe(false)
+})
+
 test('updates detail after navigating back during a profile save without re-extraction', async () => {
   const { fetchProfile, saveProfile, readAnalysis, requestAnalysis } = await import('./providers')
   let finish!: (skills: string[]) => void

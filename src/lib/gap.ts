@@ -1,3 +1,4 @@
+import type { AnalysisMode } from './analysisMode'
 import { skillKey } from './demand'
 
 export type Skill = {
@@ -17,7 +18,7 @@ export type Course = {
 
 export type Analysis = {
   status: 'pending' | 'failed' | 'ready'
-  mode: 'sample' | 'live' | null
+  mode: AnalysisMode | null
   skills: Skill[]
   recommendation_status: 'pending' | 'failed' | 'ready' | 'unsupported' | 'unconfigured' | 'empty' | null
   courses: Course[]

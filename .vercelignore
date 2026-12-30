@@ -11,3 +11,5 @@ deploy/
 /supabase/
 README.md
 assets/screenshots/
+
+.ruff_cache/

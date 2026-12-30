@@ -29,15 +29,21 @@ def extract(text: str, posting_id: str) -> list[dict]:
         return []
 
     from backend import api
-    from pipeline.aliases import find_skills, normalize_skill
 
     result = api.extract_posting(text, posting_id)
     if result["posting_id"] != posting_id or not isinstance(result["skills"], list):
         raise ValueError("Invalid SkillPath extraction")
+    return verified_skills(
+        text, result["skills"], "sample" if api.is_mock() else "live"
+    )
+
+
+def verified_skills(text: str, rows: list[dict], mode: str) -> list[dict]:
+    """Keep recommendations grounded in the original posting and skill aliases."""
+    from pipeline.aliases import find_skills, normalize_skill
 
     skills = []
-    mock = api.is_mock()
-    for row in result["skills"]:
+    for row in rows:
         evidence = row["evidence"].strip()
         if not evidence or evidence not in text:
             continue
@@ -46,9 +52,13 @@ def extract(text: str, posting_id: str) -> list[dict]:
         kind = row["type"]
         if kind not in ("required", "preferred"):
             raise ValueError("Invalid SkillPath requirement type")
-        if mock:
-            # The offline extractor uses substring matching (e.g. Java in JavaScript).
-            if canonical not in find_skills(evidence):
+        if mode in ("sample", "local"):
+            # Avoid substring matches (e.g. Java in JavaScript) and invented aliases.
+            if canonical and canonical not in find_skills(evidence):
+                continue
+            if not canonical and (
+                mode == "sample" or not row["raw"] or row["raw"] not in evidence
+            ):
                 continue
             if row.get("section") == "preference":
                 kind = "preferred"

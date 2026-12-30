@@ -1,8 +1,16 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { fetchProfile, saveProfile } from '../providers'
+import { clearTabProfile, missingSkills, readTabSkills } from '../providers/tabProfile'
 
-type Profile = { owner: string; saveVersion?: number; data: string[] | null; error: string | null }
+type Profile = {
+  owner: string
+  data: string[] | null
+  error: string | null
+  recoverable: string[]
+  saveVersion?: number
+  submission?: { skills: string[]; status: 'pending' | 'failed' }
+}
 
 export function useProfileState() {
   const owner = useAuth().user?.id
@@ -10,34 +18,50 @@ export function useProfileState() {
   const [revision, setRevision] = useState(0)
 
   useEffect(() => {
+    setState(null)
     if (!owner) return
     let active = true
     fetchProfile(owner).then(
-      data => { if (active) setState({ owner, data, error: null }) },
+      data => {
+        if (!active) return
+        const recoverable = missingSkills(readTabSkills(owner), data)
+        setState({ owner, data, error: null, recoverable })
+      },
       () => {
-        if (active) setState({ owner, data: null, error: '보유 기술을 불러오지 못했어요.' })
+        if (active) setState({ owner, data: null, recoverable: [], error: '보유 기술을 불러오지 못했어요.' })
       },
     )
     return () => { active = false }
   }, [owner, revision])
 
-  async function save(skills: string[] | null) {
-    if (!owner) throw new Error('Login required')
-    const data = await saveProfile(owner, skills)
-    setState(previous => previous?.owner === owner ? {
-      owner, data, error: null, saveVersion: (previous.saveVersion ?? 0) + 1,
-    } : previous)
+  const current = state?.owner === owner ? state : null
+  async function save(skills: string[]) {
+    if (!current || current.error || current.submission?.status === 'pending') throw new Error('Profile unavailable')
+    const pending: Profile = { ...current, submission: { skills, status: 'pending' } }
+    setState(pending)
+    try {
+      const data = await saveProfile(current.owner, skills)
+      const recoverable = missingSkills(current.recoverable, data)
+      const legacy = readTabSkills(current.owner)
+      if (legacy.length && !missingSkills(legacy, data).length) clearTabProfile()
+      setState(previous => previous === pending ? {
+        owner: current.owner, data, recoverable, error: null, saveVersion: (current.saveVersion ?? 0) + 1,
+      } : previous)
+    } catch (error) {
+      setState(previous => previous === pending ? { ...current, submission: { skills, status: 'failed' } } : previous)
+      throw error
+    }
   }
 
-  const current = state?.owner === owner ? state : null
   return {
     data: current?.data ?? null,
+    recoverable: current?.recoverable ?? [],
+    submission: current?.submission,
     saveVersion: current?.saveVersion ?? 0,
     loading: Boolean(owner && !current),
     error: current?.error ?? null,
     save,
     reload() {
-      setState(null)
       setRevision(value => value + 1)
     },
   }

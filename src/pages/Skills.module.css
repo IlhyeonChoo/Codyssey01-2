@@ -66,8 +66,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.summary {
+  margin-bottom: 24px;
+}
+
 .summary p {
-  margin: 12px 0 24px;
+  margin: 12px 0 4px;
 }
 
 .columns {
@@ -137,6 +141,13 @@
   border-left: 3px solid var(--accent);
   background: var(--surface);
   border-radius: 4px;
+}
+
+.editor .notice {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
 }
 
 .results table {

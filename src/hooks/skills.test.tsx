@@ -6,6 +6,7 @@ import { ProfileContext, useProfile, useProfileState } from './useProfile'
 
 const api = vi.hoisted(() => ({
   fetchProfile: vi.fn(), saveProfile: vi.fn(), readAnalysis: vi.fn(), requestAnalysis: vi.fn(),
+  resolveAnalysisMode: vi.fn(),
 }))
 let owner = 'owner'
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: { id: owner } }) }))
@@ -14,6 +15,7 @@ vi.mock('../providers', () => api)
 beforeEach(() => {
   vi.resetAllMocks()
   owner = 'owner'
+  api.resolveAnalysisMode.mockResolvedValue('sample')
 })
 
 test('preserves an explicit empty profile and hides it when switching users', async () => {
@@ -31,15 +33,61 @@ test('preserves an explicit empty profile and hides it when switching users', as
   await waitFor(() => expect(result.current.loading).toBe(false))
 })
 
-test('submits only the selected job ID and version, then reads the result', async () => {
+test.each(['local', 'sample', 'live'])('submits the disclosed %s mode, job ID and version only', async mode => {
   const job = makeJob({ text: 'AWS', memo: 'private' })
+  api.resolveAnalysisMode.mockResolvedValue(mode)
   api.readAnalysis.mockResolvedValueOnce(null).mockResolvedValue({ status: 'ready' })
   const { result } = renderHook(() => useAnalysis(job))
   await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(result.current.mode).toBe(mode)
+  expect(api.readAnalysis).toHaveBeenCalledWith(job.id, job.updated_at, mode)
   expect(api.requestAnalysis).not.toHaveBeenCalled()
   await act(() => result.current.request())
-  expect(api.requestAnalysis.mock.calls).toEqual([[job.id, job.updated_at]])
+  expect(api.requestAnalysis.mock.calls).toEqual([[job.id, job.updated_at, mode]])
   await waitFor(() => expect(result.current.data?.status).toBe('ready'))
+})
+
+test('hides previous permissions and ignores old actions across accounts', async () => {
+  api.resolveAnalysisMode.mockResolvedValueOnce('local')
+  api.readAnalysis.mockResolvedValue(null)
+  const { result, rerender } = renderHook(() => useAnalysis(makeJob({ user_id: owner, text: 'AWS' })))
+  await waitFor(() => expect(result.current.mode).toBe('local'))
+  const oldRequest = result.current.request
+  owner = 'other'
+  rerender()
+  expect(result.current.mode).toBeNull()
+  await act(async () => { await oldRequest() })
+  await waitFor(() => expect(result.current.mode).toBe('sample'))
+  expect(api.requestAnalysis).not.toHaveBeenCalled()
+  await act(() => result.current.request())
+  expect(api.requestAnalysis).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'sample')
+})
+
+test('ignores a late permission response after switching accounts', async () => {
+  let finish!: (mode: string) => void
+  api.resolveAnalysisMode.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  api.readAnalysis.mockResolvedValue(null)
+  const { result, rerender } = renderHook(() => useAnalysis(makeJob({ user_id: owner, text: 'AWS' })))
+  owner = 'other'
+  rerender()
+  await waitFor(() => expect(result.current.mode).toBe('sample'))
+  await act(async () => finish('local'))
+  expect(result.current.mode).toBe('sample')
+  expect(api.readAnalysis).toHaveBeenCalledTimes(1)
+  expect(api.requestAnalysis).not.toHaveBeenCalled()
+})
+
+test('retries a failed permission check without submitting an analysis', async () => {
+  api.resolveAnalysisMode.mockRejectedValueOnce(new Error('private'))
+  api.readAnalysis.mockResolvedValue(null)
+  const { result } = renderHook(() => useAnalysis(makeJob({ text: 'AWS' })))
+  await waitFor(() => expect(result.current.error).toContain('불러오지 못했어요'))
+  expect(result.current.mode).toBeNull()
+  expect(api.readAnalysis).not.toHaveBeenCalled()
+  await act(async () => { await result.current.request() })
+  await act(async () => result.current.reload())
+  await waitFor(() => expect(result.current.mode).toBe('sample'))
+  expect(api.requestAnalysis).not.toHaveBeenCalled()
 })
 
 test('rejects late analysis reads across jobs and accounts', async () => {
@@ -47,6 +95,7 @@ test('rejects late analysis reads across jobs and accounts', async () => {
   api.readAnalysis.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
     .mockResolvedValue({ status: 'failed' })
   const { result, rerender } = renderHook((id: string) => useAnalysis(makeJob({ id, text: 'AWS' })), { initialProps: 'A' })
+  await waitFor(() => expect(api.readAnalysis).toHaveBeenCalledOnce())
   rerender('B')
   await waitFor(() => expect(result.current.data?.status).toBe('failed'))
   await act(async () => finish({ status: 'ready' }))
@@ -84,6 +133,19 @@ test('does not expose a server error or submit a new request on a failed read', 
   await waitFor(() => expect(result.current.error).toContain('불러오지 못했어요'))
   expect(result.current.error).not.toContain('private')
   expect(api.requestAnalysis).not.toHaveBeenCalled()
+})
+
+test('waits for a fresh profile after the same user signs back in', async () => {
+  api.fetchProfile.mockResolvedValueOnce(['AWS']).mockResolvedValueOnce(['Linux'])
+  const { result, rerender } = renderHook(useProfileState)
+  await waitFor(() => expect(result.current.data).toEqual(['AWS']))
+  owner = ''
+  rerender()
+  owner = 'owner'
+  rerender()
+  expect(result.current.loading).toBe(true)
+  expect(result.current.data).toBeNull()
+  await waitFor(() => expect(result.current.data).toEqual(['Linux']))
 })
 
 function ProfileWrapper({ children }: { children: React.ReactNode }) {

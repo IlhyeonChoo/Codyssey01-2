@@ -1,22 +1,24 @@
-// One profile per tab. Switching accounts never reuses the previous user's skills.
+import { skillKey, uniqueSkills } from '../lib/demand'
+
+// Older builds stored profiles here. Only offer recovery for the current account.
 const storageKey = 'jobtrack:tab-profile'
 
-export async function fetchProfile(owner: string): Promise<string[] | null> {
-  const value = sessionStorage.getItem(storageKey)
-  if (!value) return null
-  const profile = JSON.parse(value)
-  if (profile?.owner !== owner || !Array.isArray(profile.skills) ||
-      !profile.skills.every((skill: unknown) => typeof skill === 'string')) {
-    sessionStorage.removeItem(storageKey)
-    return null
+export function readTabSkills(owner: string): string[] {
+  try {
+    const value = sessionStorage.getItem(storageKey)
+    if (!value) return []
+    const profile = JSON.parse(value)
+    if (profile?.owner !== owner || !Array.isArray(profile.skills) ||
+        !profile.skills.every((skill: unknown) => typeof skill === 'string')) return []
+    return uniqueSkills(profile.skills)
+  } catch {
+    return []
   }
-  return profile.skills
 }
 
-export async function saveProfile(owner: string, skills: string[] | null) {
-  if (skills === null) sessionStorage.removeItem(storageKey)
-  else sessionStorage.setItem(storageKey, JSON.stringify({ owner, skills }))
-  return skills
+export function missingSkills(skills: string[], saved: string[] | null) {
+  const keys = new Set(saved?.map(skillKey))
+  return skills.filter(skill => !keys.has(skillKey(skill)))
 }
 
 export function clearTabProfile() {

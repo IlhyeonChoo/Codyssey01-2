@@ -74,7 +74,7 @@ cp -n .env.example .env.local
 ```
 
 1. 전용 Supabase 테스트 프로젝트에서 [이메일 가입](https://supabase.com/docs/guides/auth/general-configuration)을 허용합니다. 익명 로그인은 끕니다.
-2. SQL Editor에서 [001 개인 공고](supabase/migrations/001_personal.sql) → [002 보유 기술](supabase/migrations/002_skills.sql) → [003 분석](supabase/migrations/003_analysis.sql) 순으로 각 파일을 한 번씩 실행합니다. 기존 P2 프로젝트는 002부터 적용합니다.
+2. SQL Editor에서 [001 개인 공고](supabase/migrations/001_personal.sql) → [002 보유 기술](supabase/migrations/002_skills.sql) → [003 분석](supabase/migrations/003_analysis.sql) → [004 개인 GPU](supabase/migrations/004_local_analysis.sql) 순으로 각 파일을 한 번씩 실행합니다. 이미 적용한 파일은 건너뜁니다.
 3. 테스트 프로젝트에서 [기본 소유권](supabase/tests/ownership.sql)과 [보유 기술·분석 권한](supabase/tests/skills.sql)을 검사합니다.
    두 임시 사용자로 본인 행 접근과 타인 행 차단을 검사합니다. 테스트는 성공 시 전체 트랜잭션을 롤백합니다.
 4. 프로젝트의 Connect와 [API Keys](https://supabase.com/docs/guides/api/api-keys)에서 확인한 값을 아래 이름으로 `.env.local`에 입력합니다.
@@ -103,12 +103,14 @@ Confirm email을 끄고 테스트 데이터만 사용하는 방법도 있습니�
 1. **역량 비교**에서 직무를 고르고 보유 기술을 저장합니다. 빈칸으로 저장하면 0개로 기록합니다. 한 번도 입력하지 않은 경우에는 부족 기술을 판정하지 않습니다.
 2. **기술별 수요**는 해당 직무의 내 공고 중 각 기술 태그가 붙은 비율을 보여줍니다. 같은 공고의 같은 기술은 한 번만 셉니다. 기술명을 누르면 해당 직무와 기술로 필터링한 공고가 열립니다.
 3. **공고 상세**에서 분석 권한이 있는 본문에 한해 ‘분석 요청’을 선택합니다. 필수·우대 요건과 근거 문장을 확인하고, 내가 갖추지 않은 기술에 맞는 AWS Skill Builder 과정을 수강 순서대로 볼 수 있습니다. 불확실한 분류는 비교와 추천에서 제외합니다.
+4. **SkillPath에서 학습 상담**을 누르면 별도 서비스가 열립니다. AI·클라우드 엔지니어는 직무 코드만 전달합니다. 계정과 보유 기술, 공고 본문, 메모는 공유하지 않습니다. SkillPath는 별도 승인을 받은 계정으로 로그인해야 합니다.
 
 [기본 비교 자료](public/data/demand.json)는 합성 예시입니다. 실제 백업의 집계는 공개 범위가 확인될 때까지 배포에서 제외합니다.
 직무별 비교는 저장한 태그를 사용하고, 공고별 분석은 본문을 사용합니다. 분석 요청이 없어도 공고를 등록하고 수정할 수 있습니다.
 
 운영 [역량 비교 화면](https://jobtrack.ilhyeon.com/skills)은 계정별로 보유 기술을 저장합니다.
-공고 분석과 과정 추천은 개인 서버의 [Python 작업](worker/run.py)이 모의 모드로 처리하며 AWS Bedrock은 호출하지 않습니다.
+시연 계정과 일반 계정은 모의 분석을 사용합니다. [개인 GPU 분석](deploy/README.md#개인-gpu-분석)을 허용한 계정에서는 Ollama가 공고 본문에서 기술을 추출합니다. 분석 버튼 옆에서 처리 방식을 확인할 수 있습니다.
+두 모드 모두 홈서버의 [Python 작업](worker/run.py)이 과정 목록을 조회합니다. 운영 환경에서는 AWS Bedrock을 호출하지 않습니다.
 [분석 실행과 개인 서버 이전 가이드](deploy/README.md)에 테스트 환경, 실시간 분석 전환 조건, Nginx 설정과 PostgreSQL 데이터 이전 절차를 정리했습니다.
 
 ## 사용과 평가
@@ -244,13 +246,14 @@ npm test -- --run
 npm run build
 ```
 
-로컬 프론트엔드 테스트 138건과 타입 검사, 프로덕션 빌드가 통과했습니다.
+로컬 프론트엔드 테스트 171건과 타입 검사, 프로덕션 빌드가 통과했습니다.
 [폼 검증과 저장 재시도](src/pages/JobForm.test.tsx), [늦은 응답 무시](src/hooks/useJobs.test.tsx),
 [필터와 집계 갱신](src/pages/Jobs.test.tsx)을 각각 테스트합니다.
 
 Vercel에서 Vite 프로젝트로 설정하고 Supabase 공개 환경 변수 두 개를 등록합니다.
-현재 운영본처럼 모의 분석을 사용하려면 빌드 환경에 `VITE_SKILLPATH_MODE=sample`을 지정하고 [분석 작업](deploy/README.md)을 실행합니다.
-이 설정을 생략한 프로덕션 빌드는 현재 브라우저 탭에만 보유 기술을 저장하고 공고 태그로 비교합니다.
+모의 분석을 사용하려면 빌드 환경에 `VITE_SKILLPATH_MODE=sample`을 지정하고 [분석 작업](deploy/README.md)을 실행합니다. 운영본은 여기에 `VITE_SKILLPATH_OWNER_GPU=1`을 지정해 서버에서 계정별 권한을 확인합니다.
+보유 기술은 분석 설정과 관계없이 로그인한 계정의 Supabase 프로필에 저장합니다. 운영 빌드에서 분석 설정을 생략하면 공고 태그로만 비교합니다.
+이전 버전에서 같은 탭에만 저장한 기술은 역량 비교에서 **임시 기술 가져오기**로 합친 뒤 **보유 기술 저장**을 눌러 계정에 반영할 수 있습니다.
 [vercel.json](vercel.json)의 SPA 재작성 규칙이 상세 주소로 직접 들어온 요청을 앱에 전달합니다.
 배포 후 [Supabase URL 설정](https://supabase.com/docs/guides/auth/redirect-urls)에 공개 주소와 허용할 복귀 경로를 등록합니다.
 이메일 확인을 켜는 경우에는 허용한 주소로 확인 메일의 링크가 돌아오는지도 검증합니다.

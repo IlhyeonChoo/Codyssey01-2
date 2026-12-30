@@ -7,7 +7,7 @@
 ### 준비
 
 - 저장소 루트에서 실행합니다. PostgreSQL 15 이상, Python 3.11, uv를 사용합니다.
-- Supabase 프로젝트에는 [001](../supabase/migrations/001_personal.sql), [002](../supabase/migrations/002_skills.sql), [003](../supabase/migrations/003_analysis.sql)을 순서대로 적용합니다. 이미 적용한 파일은 건너뜁니다. 일반 PostgreSQL은 아래 3절부터 시작합니다.
+- Supabase 프로젝트에는 [001](../supabase/migrations/001_personal.sql), [002](../supabase/migrations/002_skills.sql), [003](../supabase/migrations/003_analysis.sql), [004](../supabase/migrations/004_local_analysis.sql)를 순서대로 적용합니다. 이미 적용한 파일은 건너뜁니다. 일반 PostgreSQL은 아래 3절부터 시작합니다.
 - [worker-role.sql](worker-role.sql)을 DB 관리자로 한 번 실행합니다. 별도 로그인 역할을 만든 뒤 `jobtrack_worker` 역할만 부여합니다. 이 역할은 작업 가져오기와 결과 저장 함수만 실행합니다. DB 소유자나 관리자 계정으로 상시 실행하지 마세요.
 - 작업 전용 DB 연결 문자열을 서버 환경 변수 `JOBTRACK_DATABASE_URL`에 주입합니다. DB 주소, 인증 정보와 AWS 자격 증명은 서버에서만 관리합니다. Vite 환경 변수와 명령 이력에 넣지 않습니다.
 - 별도로 준비한 SkillPath 체크아웃에서 `backend.api`, `backend.plan`, `pipeline.aliases`를 가져옵니다. 로컬 과정 검증은 해당 프로젝트가 사용하는 별칭 사전과 AWS Skill Builder 과정 표에 의존합니다. 이 저장소에는 원본과 과정 표를 복사하지 않습니다.
@@ -16,7 +16,8 @@
 
 개발 서버는 기본적으로 모의 분석을 사용합니다. 프로덕션 빌드에서 모의 분석을 사용하려면 `VITE_SKILLPATH_MODE=sample`을 지정합니다.
 아래 작업을 실행할 서버가 없으면 `tags`로 설정해 계정별 보유 기술과 공고 태그만 비교할 수 있습니다. 이때 002까지 적용합니다.
-프로덕션 빌드에서 해당 변수를 생략하면 보유 기술은 브라우저 탭에만 저장됩니다.
+프로덕션 빌드에서 해당 변수를 생략하면 `tags`로 동작합니다. 모든 모드에서 보유 기술은 계정별로 DB에 저장하므로 002까지 적용해야 합니다.
+Vercel에서는 다음 Git 배포에도 모의 분석이 유지되도록 프로젝트의 Production 환경 변수에 `VITE_SKILLPATH_MODE=sample`을 등록합니다.
 
 ```bash
 export PYTHONPATH="$(realpath ../../skillpath-ai)"
@@ -39,6 +40,50 @@ uv run --python 3.11 worker/run.py --mode sample --limit 10
 [분석 어댑터](../worker/skillpath.py)는 `extract_posting`의 근거를 본문과 대조하고, 확실한 부족 기술만 `get_recommendations`에 넘깁니다. SkillPath는 요청당 최대 3개 기술을 다룹니다. 필수 기술을 앞에 놓고, `study_order`로 중복·불확실한 과정을 제외한 수강 순서를 정합니다. 지원 직무는 클라우드 엔지니어와 AI 엔지니어입니다.
 
 공고 본문·출처 ID가 바뀌면 다시 추출하고 보유 기술이나 직무만 바뀌면 기존 추출을 재사용합니다. 본문을 비우면 요청을 취소합니다. 직접 등록한 공고는 개별 사본별로 분리합니다. 서버가 같은 원본으로 확인한 사본만 추출 결과를 공유할 수 있습니다. 현재 공통 원본은 통합 테스트에서 검증하며 자동 수집은 P4 범위입니다. 추천 결과와 보유 기술은 공유하지 않습니다.
+
+### 개인 GPU 분석
+
+`local` 모드는 홈서버에서 SkillPath의 추출 프롬프트와 검증 코드를 사용합니다. 사용자가 분석을 요청한 공고 본문만 SSH 표준 입력으로 모델에 전달합니다. 개인 메모와 보유 기술은 보내지 않습니다. 부족 기술 계산과 과정 추천은 홈서버에서 실제 SkillPath 과정표를 사용합니다. `BEDROCK_MOCK=1`로 AWS 호출을 끕니다.
+
+1. GPU 서버에서 Ollama를 `127.0.0.1:11434`에 유지하고 모델을 설치합니다. 서버에 `curl`이 필요합니다. 홈서버의 워커 계정에서 GPU 서버로 비대화형 SSH 접속이 가능해야 합니다. 검증한 SSH 별칭에 같은 서버의 호스트 키를 등록합니다. 두 경로 모두 이 이름으로 호스트 키를 검사합니다.
+2. 홈서버에서 `~/.config/jobtrack/gpu.toml`에 아래처럼 설정합니다. 주소와 모델은 예시입니다. 다른 경로는 `JOBTRACK_LLM_CONFIG`로 지정합니다. 이 파일에는 키나 암호를 넣지 않습니다. LAN 주소가 바뀌지 않도록 DHCP 예약을 권장합니다.
+
+```toml
+network = "lan"
+ssh_host = "gpu-server"
+model = "gemma4:26b"
+lan_ip = "192.168.1.100"
+tailscale_ip = "100.80.0.2"
+```
+
+3. 저장소 루트에서 가상 공고와 로컬 과정표로 연결을 점검합니다. 아래 두 명령 모두 DB를 사용하지 않습니다.
+
+```bash
+export PYTHONPATH="$(realpath ../../skillpath-ai)"
+export PYTHONDONTWRITEBYTECODE=1 BEDROCK_MOCK=1
+uv run --python 3.11 worker/run.py --mode local --check
+JOBTRACK_LLM_NETWORK=tailscale uv run --python 3.11 worker/run.py --mode local --check
+```
+
+4. 004를 적용하면 GPU 허용 목록은 비어 있습니다. DB 관리자가 확인한 계정의 UUID로만 아래 SQL을 실행합니다. 허용 목록과 서버 접속 정보는 브라우저에 넣지 않습니다.
+
+```sql
+insert into jobtrack_private.local_analysis_users (user_id)
+values ('<confirmed-user-uuid>'::uuid) on conflict do nothing;
+```
+
+5. 운영 빌드는 `VITE_SKILLPATH_MODE=sample`에 `VITE_SKILLPATH_OWNER_GPU=1`을 추가합니다. 기존 배포본은 계속 모의 모드를 인식합니다. 새 빌드에서는 `VITE_SKILLPATH_MODE=local`만 지정해도 같은 방식으로 계정별 권한을 조회합니다. 조회 실패 시에는 요청을 보류합니다. DB는 요청 등록과 대기 작업 인수 시 허용 목록을 다시 검사합니다.
+6. 일반 계정용 모의 작업과 허용 계정용 GPU 작업을 별도 프로세스로 실행합니다. `SKILLPATH_HOME=1`은 홈서버용 SkillPath 코드가 있는 GPU 작업에서만 사용합니다. 아래 명령은 앞에서 설정한 기본 SkillPath 체크아웃과 워커 DB 연결을 사용합니다. 한 번만 처리하려면 `--poll-seconds 12` 대신 `--limit 10`을 사용합니다.
+
+```bash
+# Run each process in its own service.
+uv run --python 3.11 worker/run.py --mode sample --poll-seconds 12
+uv run --python 3.11 worker/run.py --mode local --poll-seconds 12
+```
+
+모드별 추출 결과는 분리합니다. GPU 접근을 해제하려면 관리자가 해당 UUID의 허용 행을 삭제합니다. 이미 인수한 요청은 끝까지 처리될 수 있습니다. 긴급 중단 시에는 GPU 작업 프로세스도 중지합니다. 웹을 이전 Vercel 배포로 되돌려도 계정 데이터와 허용 목록은 유지됩니다.
+
+**연결 경로 전환**은 홈서버의 `gpu.toml`에서 `network`만 `"lan"` 또는 `"tailscale"`로 바꾸면 다음 작업 조회부터 반영됩니다. 환경 변수 `JOBTRACK_LLM_NETWORK`가 있으면 파일보다 우선합니다. 경로 전환에는 DB 변경과 웹 재배포가 필요 없습니다. 선택한 경로로 연결하지 못하면 다른 경로나 Bedrock으로 전송하지 않습니다. 연결 복구 후 실패한 공고의 상세 화면에서 다시 시도합니다.
 
 ### 실시간 분석
 
@@ -81,6 +126,7 @@ psql -X -v ON_ERROR_STOP=1 \
   -f supabase/migrations/001_personal.sql \
   -f supabase/migrations/002_skills.sql \
   -f supabase/migrations/003_analysis.sql \
+  -f supabase/migrations/004_local_analysis.sql \
   -f deploy/worker-role.sql \
   -f supabase/tests/ownership.sql \
   -f supabase/tests/skills.sql
@@ -106,7 +152,7 @@ psql -X -v ON_ERROR_STOP=1 \
 
 ### 데이터 복사와 전환
 
-원본은 최소 002까지, 대상은 003까지 적용합니다. 원본은 전체 행을 읽을 수 있고 대상은 전체 행을 삽입할 수 있는 이전 전용 접속을 사용합니다. 계정별 UUID를 먼저 대상 `auth.users(id)`에 등록합니다. 두 연결 문자열은 서버의 `JOBTRACK_SOURCE_DATABASE_URL`과 `JOBTRACK_TARGET_DATABASE_URL`로 주입합니다. 시스템에 libpq가 필요합니다.
+원본은 최소 002까지, 대상은 004까지 적용합니다. 원본은 전체 행을 읽을 수 있고 대상은 전체 행을 삽입할 수 있는 이전 전용 접속을 사용합니다. 계정별 UUID를 먼저 대상 `auth.users(id)`에 등록합니다. 두 연결 문자열은 서버의 `JOBTRACK_SOURCE_DATABASE_URL`과 `JOBTRACK_TARGET_DATABASE_URL`로 주입합니다. 시스템에 libpq가 필요합니다.
 
 ```bash
 uv run --python 3.11 deploy/transfer.py

@@ -19,7 +19,7 @@ let owned: string[] | null = null
 const save = vi.fn()
 const mockFetch = vi.fn()
 vi.mock('../hooks/useProfile', () => ({
-  useProfile: () => ({ data: owned, loading: false, error: null, save }),
+  useProfile: () => ({ data: owned, loading: false, error: null, recoverable: [], save }),
 }))
 vi.mock('../hooks/useJobs', () => ({
   useJobs: () => ({ data: jobs, loading: false, error: null }),
@@ -68,6 +68,19 @@ test('supports a role from the detail screen and labels synthetic counts', async
   expect(select.value).toBe(other.role)
   fireEvent.change(select, { target: { value: cloud.role } })
   await screen.findByText(/가상 자료/)
+})
+
+test('updates the SkillPath link when the selected role changes', async () => {
+  jobs = [other, cloud, makeJob({ role: 'AI 엔지니어' })]
+  show('/skills?' + new URLSearchParams({ role: 'AI 엔지니어' }))
+  const select = screen.getByRole('combobox', { name: '직무' })
+  const url = () => screen.getByRole('link', { name: 'SkillPath에서 학습 상담' }).getAttribute('href')
+  expect(url()).toBe('https://skillpath.ilhyeon.com/?job=ai_engineer')
+  fireEvent.change(select, { target: { value: cloud.role } })
+  await screen.findByText(/2026-11-26/)
+  expect(url()).toBe('https://skillpath.ilhyeon.com/?job=cloud_engineer')
+  fireEvent.change(select, { target: { value: other.role } })
+  expect(url()).toBe('https://skillpath.ilhyeon.com/')
 })
 
 test.each([

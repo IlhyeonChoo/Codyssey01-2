@@ -1,11 +1,18 @@
 import { useContext, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
+import type { AnalysisMode } from '../lib/analysisMode'
 import type { Analysis } from '../lib/gap'
 import type { Job } from '../lib/jobs'
-import { readAnalysis, requestAnalysis } from '../providers'
+import { readAnalysis, requestAnalysis, resolveAnalysisMode } from '../providers'
 import { ProfileContext } from './useProfile'
 
-type Result = { key: string; data: Analysis | null; error: string | null }
+type Result = {
+  key: string
+  data: Analysis | null
+  mode: AnalysisMode | null
+  error: string | null
+  submit?: () => Promise<void>
+}
 
 export function useAnalysis({ id, user_id, updated_at }: Job) {
   const owner = useAuth().user?.id
@@ -14,27 +21,50 @@ export function useAnalysis({ id, user_id, updated_at }: Job) {
   const key = owner && owner === user_id ? [owner, id, updated_at, saveVersion].join('/') : null
   const [state, setState] = useState<Result | null>(null)
   const [revision, setRevision] = useState(0)
-  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
+    setState(null)
     if (!key) return
+    const current = key
     let active = true
+    let submitting = false
     let timer: number | undefined
     let delay = 2000
-    async function load(current: string) {
+
+    function fail(error: string) {
+      if (active) setState({ key: current, data: null, mode: null, error })
+    }
+
+    async function submit(mode: AnalysisMode) {
+      if (!active || submitting) return
+      submitting = true
+      setState(null)
       try {
-        const data = await readAnalysis(id, updated_at)
+        await requestAnalysis(id, updated_at, mode)
+        if (active) setRevision(value => value + 1)
+      } catch {
+        fail('분석을 요청하지 못했어요. 상태를 다시 확인해 주세요.')
+      }
+    }
+
+    async function load(selected?: AnalysisMode) {
+      try {
+        const mode = selected ?? await resolveAnalysisMode()
         if (!active) return
-        setState({ key: current, data, error: null })
+        const data = await readAnalysis(id, updated_at, mode)
+        if (!active) return
+        // Bind the action to the same account, posting version and mode as the notice.
+        const canRequest = !data || data.status === 'failed' || data.recommendation_status === 'failed'
+        setState({ key: current, data, mode, error: null, submit: canRequest ? () => submit(mode) : undefined })
         if (data?.status === 'pending' || data?.recommendation_status === 'pending') {
-          timer = window.setTimeout(() => load(current), delay)
+          timer = window.setTimeout(() => load(mode), delay)
           delay = Math.min(delay * 2, 30000)
         }
       } catch {
-        if (active) setState({ key: current, data: null, error: '분석 상태를 불러오지 못했어요. 공고를 새로고침해 주세요.' })
+        fail('분석 상태를 불러오지 못했어요. 공고를 새로고침해 주세요.')
       }
     }
-    void load(key)
+    void load()
     return () => {
       active = false
       window.clearTimeout(timer)
@@ -46,21 +76,13 @@ export function useAnalysis({ id, user_id, updated_at }: Job) {
     setRevision(value => value + 1)
   }
 
-  async function request() {
-    if (!key || submitting) return
-    setSubmitting(true)
-    try {
-      await requestAnalysis(id, updated_at)
-      reload()
-    } catch {
-      setState(previous => previous?.key === key
-        ? { key, data: null, error: '분석을 요청하지 못했어요. 상태를 다시 확인해 주세요.' }
-        : previous)
-    } finally {
-      setSubmitting(false)
-    }
+  const current = state?.key === key ? state : null
+  return {
+    data: current?.data ?? null,
+    mode: current?.mode ?? null,
+    loading: Boolean(key && !current),
+    error: current?.error ?? null,
+    request: () => current?.submit?.(),
+    reload,
   }
-
-  const current = state?.key === key && !submitting ? state : null
-  return { data: current?.data ?? null, loading: Boolean(key && !current), error: current?.error ?? null, request, reload }
 }

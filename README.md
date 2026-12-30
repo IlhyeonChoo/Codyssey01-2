@@ -31,6 +31,39 @@ SkillPath에 보관된 마감 공고 10건을 등록했습니다. 홈에서는 �
 
 여러 사람이 함께 쓰는 계정입니다. 개인정보는 입력하지 말고, 수정과 삭제는 직접 추가한 테스트 공고로 진행해 주세요.
 
+## Supabase를 선택한 이유와 Firebase 비교
+
+두 사용자가 같은 채용 공고를 저장해도 각자의 메모와 지원 단계는 독립적이어야 합니다.
+반대로 한 사용자가 응답을 받지 못해 같은 등록을 재시도하면 한 건만 남아야 합니다.
+**Supabase Auth의 사용자 ID를 PostgreSQL의 접근 정책과 고유 제약에 함께 사용할 수 있어 Supabase를 선택했습니다.**
+
+| 설계 기준 | Supabase Auth + PostgreSQL로 구현한 방식 | Firebase Authentication + Cloud Firestore로 설계할 경우 |
+| --- | --- | --- |
+| 사용자별 접근 | `jobs`와 `interests`의 `user_id`를 로그인한 사용자의 `auth.uid()`와 비교하는 [행 수준 보안(RLS)](https://supabase.com/docs/guides/database/postgres/row-level-security)을 적용합니다. | 사용자별 [하위 컬렉션](https://firebase.google.com/docs/firestore/data-model?hl=ko)을 만들고 [보안 규칙](https://firebase.google.com/docs/firestore/security/rules-conditions?hl=ko)에서 경로의 `uid`와 `request.auth.uid`를 비교합니다. |
+| 같은 등록의 재시도 | [복합 고유 제약](https://www.postgresql.org/docs/current/ddl-constraints.html) `UNIQUE (user_id, posting_id)`로 한 사용자에게 같은 등록 키가 두 번 저장되는 것을 막습니다. | `users/{uid}/jobs/{postingId}`처럼 고정된 문서 경로를 재사용하고, 기존 문서가 있을 때 변경 내용을 덮어쓸지 결정합니다. |
+
+Firebase는 공식 문서를 기준으로 설계를 비교했고, 실제 구현과 검증은 Supabase에서 진행했습니다.
+Supabase에서는 테이블 구조를 바꿀 때 SQL 정책도 함께 점검해야 합니다. 대신 [마이그레이션](supabase/migrations/001_personal.sql) 하나로
+두 규칙을 재현할 수 있습니다. [소유권 테스트](supabase/tests/ownership.sql)에서는 사용자 A의 두 번째 `manual-1` 등록이 거부되고,
+사용자 B는 같은 키로 자기 공고를 저장할 수 있음을 확인했습니다.
+
+### 연동하면서 해결한 문제
+
+**1. 다른 사용자의 상세 주소를 알면 데이터를 읽거나 바꿀 수 있을까?**
+
+로그인한 사용자도 다른 사람의 공고 ID로 직접 요청을 보낼 수 있습니다. 그래서 [화면 접근 제어](src/auth/ProtectedRoute.tsx)와 별도로
+DB에서 `USING`으로 기존 행의 소유자를, `WITH CHECK`로 등록·수정 후 행의 소유자를 검사합니다.
+호스팅된 Supabase에서 계정 B로 계정 A의 공고와 관심 조건을 조회·수정·삭제해 보니 각각 0건이 처리됐습니다.
+타인 명의 등록과 소유권 이전은 오류 코드 `42501`로 거부됐습니다.
+
+**2. DB에는 저장됐는데 브라우저가 성공 응답을 받지 못하면 어떻게 할까?**
+
+배포본에서 등록 요청이 성공한 뒤 브라우저에서 HTTP 201 응답을 차단해 이 상황을 재현했습니다.
+[JobCreate](src/pages/JobCreate.tsx)는 첫 제출 때 만든 `posting_id`를 같은 폼에서 유지합니다.
+재시도하면 [getJobByPostingId](src/lib/jobs.ts)로 먼저 조회하고, 이미 저장된 값과 현재 입력이 다르면 수정 여부를 묻습니다.
+연속 제출과 응답 유실 후 재시도를 거쳐 새로고침했을 때 **등록 요청 1회, 저장된 공고 1건**을 확인했습니다.
+새 등록 화면에서 처음 저장할 때는 새 키가 발급되므로 회사명과 제목이 같은 공고를 별도로 등록할 수 있습니다.
+
 ## 설치와 실행
 
 Node.js 22.22.3과 npm 11에서 확인했습니다. 호환 범위는 [package.json](package.json)의 `engines`에 있습니다.
@@ -68,37 +101,83 @@ Confirm email을 끄고 테스트 데이터만 사용하는 방법도 있습니�
 
 ## 사용과 평가
 
+### 화면 이동과 라우트
+
 [공고 등록 화면](https://jobtrack.ilhyeon.com/jobs/new)을 로그아웃 상태에서 열면 로그인 화면이 뜹니다.
-시연 계정으로 로그인하면 원래 등록 화면으로 돌아옵니다. 아래 순서로 직접 만든 공고 한 건을 관리해 보세요.
+로그인하면 원래 등록 화면으로 돌아옵니다. 공고를 생성하면 상세가 열립니다.
+내 공고 목록에서 이 공고를 다시 열어 수정한 뒤 상세 화면에서 삭제를 확정하면 목록으로 돌아옵니다.
 
-| 경로 | 확인할 동작 |
+[라우터](src/router.tsx)는 로그인과 404 화면을 공개하고 나머지 여섯 경로에 로그인을 요구합니다.
+
+| 경로 | 화면 | 확인할 동작 |
+| --- | --- | --- |
+| `/login` | [로그인](src/pages/Login.tsx) | 회원가입, 로그인, 요청했던 화면으로 복귀 |
+| `/` | [홈](src/pages/Home.tsx) | 진행 중인 공고의 중요 표시 변경, 마감 임박순·중요도순 정렬 |
+| `/jobs` | [내 공고](src/pages/Jobs.tsx) | 단계별 건수와 마감 집계 확인, 직무·기술 필터 조합과 초기화 |
+| `/jobs/new` | [공고 등록](src/pages/JobCreate.tsx) | 필수값·URL 검증, 기술에 Terraform 입력, 마감일 미리보기, 저장 후 상세 이동 |
+| `/jobs/:id` | [공고 상세](src/pages/JobDetail.tsx) | 새로고침 후 값 확인, 지원 단계 변경, 기술별 목록 이동, 삭제 취소·확정 |
+| `/jobs/:id/edit` | [공고 수정](src/pages/JobEdit.tsx) | 제목 수정 후 저장, 같은 공고 상세에서 변경 확인 |
+| `/interests` | [관심 설정](src/pages/Interests.tsx) | 인프라 자동화 조건으로 Terraform 공고 확인, 조건 수정·일시정지·재개·삭제 후 공고 유지 확인 |
+| `*` | [404 Not Found](src/pages/NotFound.tsx) | [미등록 주소](https://jobtrack.ilhyeon.com/unknown-page)에서 ‘내 공고로 돌아가기’ 선택 |
+
+상세·수정 경로에서 ID가 잘못됐거나 공고가 삭제됐거나 다른 계정 소유이면 모두 ‘공고를 찾을 수 없어요.’를 표시합니다.
+이렇게 하면 다른 사용자의 공고가 존재하는지 화면에서 구별할 수 없습니다.
+
+### 배포본에서 확인한 공고 CRUD
+
+2026-12-30에 [Vercel 배포본](https://jobtrack.ilhyeon.com)에서 Chrome과 호스팅된 Supabase를 사용해 테스트 공고 한 건으로 확인했습니다.
+
+| 동작 | 확인 결과 |
 | --- | --- |
-| `/login` | 로그아웃 후 `/jobs/new` 직접 진입 → 로그인 → 원래 등록 화면 복귀 |
-| `/jobs/new` | 필수 항목 공백과 잘못된 URL 검증 → 회사명·공고명·직무, 기술 Terraform, 마감일 입력 → D-Day 확인 → 저장 |
-| `/jobs/:id` | 새로고침 후 값 확인 → 지원 단계 변경 → 기술 태그로 목록 필터링 |
-| `/jobs/:id/edit` | 제목 수정 → 저장 → 같은 공고 상세에서 반영 확인 |
-| `/` | 진행 중인 공고의 별표 변경과 정렬 확인. 마감된 공고와 종료 단계는 내 공고에서 확인 |
-| `/jobs` | 단계별 건수와 마감 집계 확인 → 직무·기술 필터 조합 → 결과 없음 → 필터 초기화 |
-| `/interests` | 분야에 인프라 자동화 등록 → Terraform 공고 확인 → 조건 수정·일시정지·재개·삭제 후 공고 유지 확인 |
-| 그 외 | 미등록 주소에서 404 확인 후 내 공고로 이동 |
+| 생성 · Create | 회사명·공고명·직무가 비어 있으면 제출이 차단됐습니다. 유효한 값을 저장하면 상세가 열리고 목록에 한 건이 추가됐습니다. |
+| 조회 · Read | 목록에서 공고를 열고 상세 화면을 새로고침해도 저장한 내용이 유지됐습니다. |
+| 수정 · Update | 제목 수정 후 상세에 새 값이 표시됐습니다. 단계를 ‘면접’으로 바꾸자 목록의 면접 건수가 갱신됐고, 중요 표시도 새로고침 후 유지됐습니다. |
+| 삭제 · Delete | 삭제를 취소하면 공고가 남았습니다. 삭제를 확정한 뒤 목록을 새로고침해도 해당 공고가 나타나지 않았습니다. |
 
-마지막으로 상세 화면에서 삭제를 취소해 보고, 다시 삭제를 확정한 후 목록을 새로고침합니다.
-별도 브라우저에서 두 번째 계정으로 첫 계정의 상세 URL을 열어 미등록 ID와 동일하게 처리되는지 확인합니다.
+## 코드 구조와 React 동작
 
-## 코드에서 확인할 내용
+- [pages](src/pages)는 경로별로 조회 결과에 맞는 화면을 구성하고 등록·수정 등 작업별 함수를 연결합니다.
+- [components](src/components)는 여러 화면에서 같은 표시·입력 동작을 담당합니다. 화면별 값과 이벤트 처리 함수는 props로 받습니다.
+- [hooks](src/hooks)는 계정별 조회, 로딩·오류 상태, 재시도와 결과 갱신을 관리합니다. Supabase 호출은 [lib](src/lib)에 모았습니다.
 
-- [라우팅](src/router.tsx)과 [공통 메뉴](src/components/Layout.tsx)가 화면 이동을 담당합니다.
-  [AuthContext](src/auth/AuthContext.tsx)가 세션을 구독하고 [ProtectedRoute](src/auth/ProtectedRoute.tsx)가
-  로그인 전 접근을 막습니다. 계정이 바뀌면 하위 화면을 새로 만듭니다.
-- [useJobs와 useJob](src/hooks/useJobs.ts)은 요청 상태와 결과를 관리합니다.
-  계정, 상세 ID, 재조회 요청이 바뀌면 이전 응답을 무시합니다. [API 모듈](src/lib/jobs.ts)이 원격 데이터를 읽고 씁니다.
-- [공통 컴포넌트](src/components)는 로딩·실패·빈 결과(Loading, ErrorState, EmptyState),
-  폼(Button, FormField, JobForm), 카드와 상태(JobCard, StageSelect, SkillTag, DeadlineBadge)로 나뉩니다.
-- [등록](src/pages/JobCreate.tsx)은 응답 유실 시 같은 등록 키로 저장 결과를 먼저 확인합니다.
-  DB의 사용자별 고유 제약으로 중복을 막고 입력이 달라졌다면 덮어쓰기 전에 확인합니다.
-- [공고 폼](src/components/JobForm.tsx)의 마감일 입력은 D-Day를 바꿉니다.
-  [공고 카드](src/components/JobCard.tsx)의 단계 변경은 저장 성공 후 집계를 바꾸고 기술 선택은 목록을 좁힙니다.
-  [내 공고](src/pages/Jobs.tsx)의 `useMemo`는 공고 배열이나 한국 날짜가 바뀔 때 [집계](src/lib/summary.ts)를 다시 계산합니다.
+### 공통 상태 UI와 재사용 컴포넌트
+
+홈·내 공고·상세·수정·관심 설정에서 같은 조회 상태를 처리합니다.
+배포 검증에서는 다섯 화면의 응답을 브라우저에서 지연시키고 403 오류를 모의한 뒤, 재시도해 실제 원격 데이터가 표시되는지 확인했습니다.
+
+| 상태 | 컴포넌트와 화면 예시 |
+| --- | --- |
+| 로딩 | [Loading](src/components/Loading.tsx)이 상세에서는 공고, 관심 설정에서는 관심 조건을 불러오는 중이라고 안내합니다. |
+| 실패 | [ErrorState](src/components/ErrorState.tsx)가 오류와 재시도 버튼을 표시합니다. 내 공고에서 버튼을 누르면 `onRetry`로 전달한 `reload`를 호출합니다. |
+| 빈 결과 | [EmptyState](src/components/EmptyState.tsx)가 홈에서는 첫 등록을 안내하고, 목록에서는 필터와 일치하는 공고가 없다고 알립니다. |
+| 성공 | 홈과 목록은 [JobCard](src/components/JobCard.tsx)로 공고를 표시합니다. 상세는 지원 단계와 메모를, 수정은 기존 값으로 채운 폼을 표시합니다. |
+
+### 폼의 props와 내부 state
+
+1. [JobEdit](src/pages/JobEdit.tsx)이 조회한 공고를 `initialValue`로, 갱신 함수를 `onSubmit`으로 [JobForm](src/components/JobForm.tsx)에 전달합니다. 등록 화면에서는 같은 폼이 빈 입력값으로 시작합니다.
+2. 폼은 `initialValue`로 `draft`를 초기화하고 입력할 때마다 해당 필드를 갱신합니다. 저장 시 공백만 남은 필수값과 잘못된 HTTP(S) 주소를 검사합니다. 오류가 있으면 [FormField](src/components/FormField.tsx)가 필드 아래에 이유를 표시하고 폼이 첫 오류로 초점을 옮깁니다.
+3. 검증을 통과하면 `pending`이 입력 영역과 [Button](src/components/Button.tsx)을 비활성화하고 ‘저장 중…’을 표시합니다. 처리 중인 요청이 있으면 추가 제출도 차단합니다.
+4. `onSubmit`이 성공하면 저장한 공고의 ID로 상세를 다시 엽니다. 실패하면 입력을 유지하고 재시도를 안내합니다.
+
+### 조회 훅과 재시도
+
+목록과 상세에 같은 로딩·오류 처리 코드를 반복하지 않도록 [useJobs와 useJob](src/hooks/useJobs.ts)이 `useJobQuery`를 공유합니다.
+[AuthContext](src/auth/AuthContext.tsx)는 세션을 구독하고, [ProtectedRoute](src/auth/ProtectedRoute.tsx)는 계정이 바뀌면 하위 화면을 새로 만듭니다.
+
+- `useEffect`의 의존성은 `[userId, load, empty, revision]`입니다. 로그인한 사용자의 화면이 열리면 조회하고, 계정이 바뀌면 새 사용자의 데이터를 읽습니다. `empty`는 목록의 빈 배열이나 상세의 `null`입니다.
+- 상세 ID가 바뀌면 `useCallback`으로 만든 `load`가 바뀝니다. 재시도 버튼은 `reload()`를 호출해 결과를 비우고 `revision`을 올려 같은 대상을 다시 읽습니다.
+- 공고 A를 열자마자 B로 이동한 경우, A의 응답이 나중에 도착해도 B를 덮어쓰지 않아야 합니다. 정리 함수가 이전 요청의 `active`를 끄고, 렌더링할 때도 현재 사용자와 조회 함수가 일치하는 결과만 표시합니다.
+
+### 사용자 이벤트에 따른 화면 변화
+
+| 이벤트 | 상태와 렌더링 변화 |
+| --- | --- |
+| 등록·수정 폼에서 마감일 입력 | [JobForm](src/components/JobForm.tsx)의 `draft.deadline`이 바뀌면 [DeadlineBadge](src/components/DeadlineBadge.tsx)가 저장 전에도 한국 날짜 기준 D-Day를 다시 표시합니다. |
+| 내 공고 카드에서 단계 변경 | [StageSelect](src/components/StageSelect.tsx)가 새 단계를 전달합니다. [JobCard](src/components/JobCard.tsx)는 저장에 성공하면 `onSaved`를 호출하고, `replaceJob`이 해당 공고를 교체해 [Jobs](src/pages/Jobs.tsx)의 단계별 건수가 바뀝니다. |
+| 내 공고에서 기술 태그 선택 | [SkillTag](src/components/SkillTag.tsx)가 선택한 기술을 전달하면 [Jobs](src/pages/Jobs.tsx)가 URL의 `skill`을 바꾸고 해당 기술을 가진 카드만 표시합니다. |
+
+단계별 건수와 마감 집계는 필터 적용 전 전체 공고를 기준으로 합니다.
+`useMemo`는 공고 배열이나 한국 날짜가 바뀔 때만 [집계 함수](src/lib/summary.ts)를 다시 실행하므로 필터 패널만 여닫을 때는 기존 값을 재사용합니다.
 
 ## 검증과 배포
 
@@ -107,16 +186,9 @@ npm test -- --run
 npm run build
 ```
 
-2026-12-30에 Vercel 프로덕션 주소와 호스팅된 Supabase를 Chrome에서 검증했습니다.
-로컬 자동 테스트 87건과 타입 검사, 프로덕션 빌드도 통과했습니다.
-
-| 평가 항목 | 검증 결과 |
-| --- | --- |
-| 1. 기능 시연 | 배포본에서 회원가입, 원격 CRUD, 상세 새로고침, 404 확인. 다섯 화면에서 403 응답을 모의하고 재시도 후 실제 조회 성공 |
-| 2. 구조와 재사용 | 여섯 보호 화면과 로그인·404, 공통 UI와 커스텀 훅, TypeScript 검사 확인 |
-| 3. React 동작 | 마감일 미리보기, 단계 변경 후 건수 반영, 기술 필터, 오래된 응답 무시 테스트 통과 |
-| 4. 기능 흐름 | 원격 Supabase Auth 계정 두 개로 공고와 관심 조건의 타인 접근 차단 확인. 저장 응답을 끊고 재시도해 공고 한 건 유지 확인 |
-| 5. 보너스 | 세션 전역 관리, 보호 라우트, 필터 패널을 여닫을 때 집계 재사용 검증 |
+로컬 자동 테스트 87건과 타입 검사, 프로덕션 빌드가 통과했습니다.
+[폼 검증과 저장 재시도](src/pages/JobForm.test.tsx), [늦은 응답 무시](src/hooks/useJobs.test.tsx),
+[필터와 집계 갱신](src/pages/Jobs.test.tsx)을 각각 테스트합니다.
 
 Vercel에서 Vite 프로젝트로 설정하고 두 환경 변수를 배포 환경에도 등록한 뒤 빌드합니다.
 [vercel.json](vercel.json)의 SPA 재작성 규칙이 상세 주소로 직접 들어온 요청을 앱에 전달합니다.

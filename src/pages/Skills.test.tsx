@@ -125,3 +125,24 @@ test('offers registration and avoids a zero denominator when no jobs are saved',
   expect(screen.queryByText('0/0')).toBeNull()
   expect(screen.queryByText('학습 후보')).toBeNull()
 })
+
+test('links a code selection to the market and counts both spellings once per job', async () => {
+  jobs = [other, { ...cloud, role: 'cloud_engineer' }, makeJob({ skills: ['Linux'] })]
+  show('/skills?role=cloud_engineer')
+  await screen.findByText(/2026-11-26/)
+  expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe(cloud.role)
+  expect(screen.getAllByRole('option')).toHaveLength(2)
+  expect(summary()[0]).toBe('2건')
+  const row = within(screen.getByRole('row', { name: /AWS/ }))
+  expect(row.getByText('1/2')).toBeDefined()
+  expect(row.getByText('170/230')).toBeDefined()
+})
+
+test('finds a coded role by label even without market data', async () => {
+  jobs = [other, { ...cloud, role: 'ai_engineer' }]
+  mockFetch.mockRejectedValueOnce(new Error('offline'))
+  show('/skills?' + new URLSearchParams({ role: 'AI 엔지니어' }))
+  await screen.findByRole('alert')
+  expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('AI 엔지니어')
+  expect(screen.getByRole('link', { name: 'aws' })).toBeDefined()
+})

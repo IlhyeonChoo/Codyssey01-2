@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useNavigate } from 'react-router'
 import { expect, test, vi } from 'vitest'
 import { AppRoutes } from './router'
+import type { Analysis } from './lib/gap'
 import { makeJob } from './lib/jobFixture'
 
-vi.mock('./providers', () => ({ fetchProfile: vi.fn(async () => null), saveProfile: vi.fn() }))
+vi.mock('./providers', () => ({ fetchProfile: vi.fn(async () => null), saveProfile: vi.fn(),
+  resolveAnalysisMode: vi.fn(async () => 'sample'), readAnalysis: vi.fn(), requestAnalysis: vi.fn() }))
 
 vi.mock('./auth/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'router-user' }, loading: false, error: null }),
@@ -12,7 +14,7 @@ vi.mock('./auth/AuthContext', () => ({
 vi.mock('./hooks/useJobs', () => ({
   useJobs: () => ({ data: [], loading: false, error: null }),
   useTodayKst: () => "2026-12-30",
-  useJob: (id: string) => ({ data: makeJob({ id }), loading: false, error: null }),
+  useJob: (id: string) => ({ data: makeJob({ id, user_id: 'router-user', text: id === 'race' ? 'AWS' : '' }), loading: false, error: null }),
 }))
 vi.mock('./hooks/useInterests', () => ({
   useInterests: () => ({ data: [], loading: false, error: null }),
@@ -109,4 +111,31 @@ test('returns focus to the mobile menu button when pressing Escape', () => {
   fireEvent.keyDown(link, { key: 'Escape' })
   expect(menu.getAttribute('aria-expanded')).toBe('false')
   expect(document.activeElement).toBe(menu)
+})
+
+test('updates detail after navigating back during a profile save without re-extraction', async () => {
+  const { fetchProfile, saveProfile, readAnalysis, requestAnalysis } = await import('./providers')
+  let finish!: (skills: string[]) => void
+  vi.mocked(fetchProfile).mockResolvedValueOnce([])
+  vi.mocked(saveProfile).mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const before: Analysis = {
+    status: 'ready', mode: 'sample', owned_skills: [], courses: [], recommendation_status: 'ready',
+    skills: [{ normalized: 'AWS', type: 'required', confidence: 'high', evidence: 'AWS' }],
+  }
+  vi.mocked(readAnalysis).mockResolvedValueOnce(before)
+    .mockResolvedValueOnce({ ...before, owned_skills: ['AWS'], recommendation_status: 'empty' })
+  function Back() {
+    const navigate = useNavigate()
+    return <button onClick={() => navigate(-1)}>Back</button>
+  }
+  render(<MemoryRouter initialEntries={['/jobs/race', '/skills']}><Back /><AppRoutes /></MemoryRouter>)
+  fireEvent.change(await screen.findByLabelText('보유 기술'), { target: { value: 'AWS' } })
+  fireEvent.click(screen.getByRole('button', { name: '보유 기술 저장' }))
+  fireEvent.click(screen.getByText('Back'))
+  await screen.findByRole('heading', { name: '필수 0/1' })
+  finish(['AWS'])
+  await within(screen.getByRole('region', { name: '내 보유 기술' })).findByText('AWS')
+  await screen.findByRole('heading', { name: '필수 1/1' })
+  expect(screen.getByText(/현재 추천할 과정이 없어요/)).toBeDefined()
+  expect(requestAnalysis).not.toHaveBeenCalled()
 })

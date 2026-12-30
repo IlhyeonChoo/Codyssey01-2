@@ -7,6 +7,7 @@ import { useJobs } from '../hooks/useJobs'
 import { useProfile } from '../hooks/useProfile'
 import { tabProfile } from '../lib/analysisMode'
 import { compareDemand, parseDemand, skillKey, uniqueSkills, type Demand } from '../lib/demand'
+import { roleLabel } from '../lib/roles'
 import styles from './Skills.module.css'
 
 function useDemand() {
@@ -139,9 +140,9 @@ export function Skills() {
   const profile = useProfile()
   const demand = useDemand()
   const marketRoles = demand.data?.roles ?? []
-  const savedRoles = [...new Set(jobs.data.map(job => job.role))]
+  const savedRoles = [...new Set(jobs.data.map(job => roleLabel(job.role)))]
   const roles = [...new Set([...savedRoles, ...marketRoles.map(row => row.role)])]
-  const selected = params.get('role')
+  const selected = roleLabel(params.get('role') ?? '')
   const role = selected && roles.includes(selected) ? selected :
     savedRoles.find(name => marketRoles.some(row => row.role === name)) ?? roles[0] ?? ''
   const market = marketRoles.find(row => row.role === role)

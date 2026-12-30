@@ -10,6 +10,7 @@ import { skillKey, uniqueSkills } from '../lib/demand'
 import { matchesInterests } from '../lib/interests'
 import { STAGES, type Job } from '../lib/jobs'
 import { summarizeJobs } from '../lib/summary'
+import { roleLabel } from '../lib/roles'
 import styles from './Jobs.module.css'
 
 type JobListProps = { jobs: Job[]; onSaved: (job: Job) => void }
@@ -22,7 +23,7 @@ function JobList({ jobs, onSaved }: JobListProps) {
   const { stages, deadlines } = useMemo(() => summarizeJobs(jobs, today), [jobs, today])
   const undated = jobs.length - deadlines.today - deadlines.upcoming - deadlines.expired
   const stage = params.get('stage') ?? ''
-  const role = params.get('role') ?? ''
+  const role = roleLabel(params.get('role') ?? '')
   const skills = useMemo(() => uniqueSkills(jobs.flatMap(job => job.skills)).sort(), [jobs])
   const requested = params.get('skill') ?? ''
   const skill = skills.find(name => skillKey(name) === skillKey(requested)) ?? requested
@@ -37,7 +38,7 @@ function JobList({ jobs, onSaved }: JobListProps) {
 
   const filtered = jobs.filter(job =>
     (!stage || job.stage === stage) &&
-    (!role || job.role === role) &&
+    (!role || roleLabel(job.role) === role) &&
     (!skill || job.skills.some(name => skillKey(name) === skillKey(skill))) &&
     (!interested || matchesInterests(job, interests.data)),
   )
@@ -88,7 +89,7 @@ function JobList({ jobs, onSaved }: JobListProps) {
             직무
             <select value={role} onChange={event => filter('role', event.target.value)}>
               <option value="">모든 직무</option>
-              {[...new Set(jobs.map(job => job.role))].sort().map(value =>
+              {[...new Set(jobs.map(job => roleLabel(job.role)))].sort().map(value =>
                 <option key={value}>{value}</option>)}
             </select>
           </label>

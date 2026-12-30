@@ -194,3 +194,16 @@ class SkillPathTests(unittest.TestCase):
         ]
         with self.assertRaises(ValueError):
             recommend("AI 엔지니어", [skill("LLM")], [])
+
+    def test_aliases_do_not_trigger_recommendations(self) -> None:
+        aliases = {"k8s": "Kubernetes", "쿠버네티스": "Kubernetes"}
+        self.aliases.normalize_skill.side_effect = aliases.get
+        self.api.get_recommendations.return_value = []
+        self.plan.study_order.return_value = []
+        for name in ("Kubernetes", "k8s", "쿠버네티스"):
+            recommend("클라우드 엔지니어", self.skills, ["AWS", "Linux", name])
+        self.api.get_recommendations.assert_not_called()
+        recommend("클라우드 엔지니어", [*self.skills, skill("k8s")], ["AWS", "Linux"])
+        self.api.get_recommendations.assert_called_once_with(
+            "cloud_engineer", ["Kubernetes"], review=True, review_evidence={}
+        )

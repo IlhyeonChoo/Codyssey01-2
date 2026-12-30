@@ -34,3 +34,12 @@ test('accepts any one active condition including a role-only or field-only one',
   expect(matchesInterests(job, [cloud, { ...byField, active: false }])).toBe(false)
   expect(matchesInterests(job, [])).toBe(false)
 })
+
+test.each([['cloud_engineer', cloud.role!], ['ai_engineer', 'AI 엔지니어']])(
+  'matches %s in either direction with a field', (code, label) => {
+    const job = { role: code, skills: ['Terraform'] }
+    expect(matchesInterests(job, [{ ...cloud, role: label }])).toBe(true)
+    expect(matchesInterests({ ...job, role: label }, [{ ...cloud, role: code }])).toBe(true)
+    expect(matchesInterests(job, [{ ...cloud, role: label + '2' }])).toBe(false)
+  },
+)

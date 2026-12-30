@@ -54,3 +54,8 @@ test('an unsupported role only affects courses', () => {
   const result = compareSkills({ ...analysis, recommendation_status: 'unsupported' })
   expect(result?.required).toHaveLength(3)
 })
+
+test.each(['Kubernetes', ' k8s ', '쿠버네티스'])('recognizes owned %s across all requirements', alias => {
+  const result = compareSkills({ ...analysis, owned_skills: ['AWS', 'Linux', alias] })!
+  expect(result.required.map(row => row.owned)).toEqual([true, true, true])
+})

@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { makeJob } from '../lib/jobFixture'
 import { useAnalysis } from './useAnalysis'
-import { useProfileState } from './useProfile'
+import { ProfileContext, useProfile, useProfileState } from './useProfile'
 
 const api = vi.hoisted(() => ({
   fetchProfile: vi.fn(), saveProfile: vi.fn(), readAnalysis: vi.fn(), requestAnalysis: vi.fn(),
@@ -84,4 +84,84 @@ test('does not expose a server error or submit a new request on a failed read', 
   await waitFor(() => expect(result.current.error).toContain('불러오지 못했어요'))
   expect(result.current.error).not.toContain('private')
   expect(api.requestAnalysis).not.toHaveBeenCalled()
+})
+
+function ProfileWrapper({ children }: { children: React.ReactNode }) {
+  return <ProfileContext.Provider value={useProfileState()}>{children}</ProfileContext.Provider>
+}
+
+test('refreshes a ready read after save and polls only the new recommendation', async () => {
+  vi.useFakeTimers()
+  try {
+    let finish!: (skills: string[]) => void
+    api.fetchProfile.mockResolvedValue([])
+    api.saveProfile.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const ready = { status: 'ready', owned_skills: [], recommendation_status: 'ready' }
+    api.readAnalysis.mockResolvedValueOnce(ready)
+      .mockResolvedValueOnce({ ...ready, owned_skills: ['AWS'], recommendation_status: 'pending' })
+      .mockResolvedValueOnce({ ...ready, owned_skills: ['AWS'], recommendation_status: 'empty' })
+    const job = makeJob({ text: 'AWS' })
+    const { result, rerender, unmount } = renderHook((detail: boolean) => ({
+      profile: useProfile(), analysis: useAnalysis(detail ? job : { ...job, user_id: '' }),
+    }), { wrapper: ProfileWrapper, initialProps: false })
+    await act(async () => {})
+    act(() => { void result.current.profile.save(['AWS']) })
+    rerender(true)
+    await act(async () => {})
+    expect(result.current.analysis.data).toEqual(ready)
+    await act(async () => finish(['AWS']))
+    expect(result.current.analysis.data?.recommendation_status).toBe('pending')
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(result.current.analysis.data?.recommendation_status).toBe('empty')
+    expect(api.readAnalysis).toHaveBeenCalledTimes(3)
+    expect(api.requestAnalysis).not.toHaveBeenCalled()
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('ignores a late pre-save read and keeps the current result on save failure', async () => {
+  let finish!: (data: unknown) => void
+  api.fetchProfile.mockResolvedValue([])
+  api.saveProfile.mockResolvedValueOnce(['AWS']).mockRejectedValueOnce(new Error('offline'))
+  api.readAnalysis.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockResolvedValue({ status: 'ready', owned_skills: ['AWS'] })
+  const { result } = renderHook(() => ({
+    profile: useProfile(), analysis: useAnalysis(makeJob({ text: 'AWS' })),
+  }), { wrapper: ProfileWrapper })
+  await waitFor(() => expect(api.readAnalysis).toHaveBeenCalledOnce())
+  await act(() => result.current.profile.save(['AWS']))
+  await act(async () => finish({ status: 'ready', owned_skills: [] }))
+  await act(async () => { await expect(result.current.profile.save([])).rejects.toThrow('offline') })
+  expect(result.current.analysis.data?.owned_skills).toEqual(['AWS'])
+  expect(api.readAnalysis).toHaveBeenCalledTimes(2)
+  expect(api.requestAnalysis).not.toHaveBeenCalled()
+})
+
+test('discards an old account save and its pending timer on account change', async () => {
+  vi.useFakeTimers()
+  try {
+    let finish!: (skills: string[]) => void
+    api.fetchProfile.mockResolvedValueOnce([]).mockResolvedValueOnce(['Linux'])
+    api.saveProfile.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    api.readAnalysis.mockResolvedValueOnce({ status: 'pending' })
+      .mockResolvedValue({ status: 'ready', owned_skills: ['Linux'] })
+    const { result, rerender } = renderHook(() => ({
+      profile: useProfile(), analysis: useAnalysis(makeJob({ user_id: owner, text: 'AWS' })),
+    }), { wrapper: ProfileWrapper })
+    await act(async () => {})
+    act(() => { void result.current.profile.save(['AWS']) })
+    owner = 'other'
+    rerender()
+    expect(result.current.analysis.data).toBeNull()
+    await act(async () => finish(['AWS']))
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(result.current.profile.data).toEqual(['Linux'])
+    expect(result.current.analysis.data?.owned_skills).toEqual(['Linux'])
+    expect(api.readAnalysis).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
 })

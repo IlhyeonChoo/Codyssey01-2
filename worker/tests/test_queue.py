@@ -1,7 +1,9 @@
 """Integration tests for an empty, isolated PostgreSQL test database."""
 
+import json
 import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -71,6 +73,31 @@ class QueueTests(unittest.TestCase):
 
     def process(self):
         return run.process_one(self.db, "sample")
+
+    def test_public_aliases_match_skillpath_and_reuse_extraction(self) -> None:
+        from pipeline.aliases import normalize_skill
+
+        path = Path(__file__).resolve().parents[2] / "src/lib/skillAliases.json"
+        for name, variants in json.loads(path.read_text(encoding="utf-8")).items():
+            for value in [name, *variants]:
+                self.assertEqual(normalize_skill(value), name)
+
+        job = self.queue(self.a, ["AWS", "Linux"])
+        self.assertEqual(self.process(), "finished")
+        original = self.read(job)
+        self.assertEqual({c["skill"] for c in original["courses"]}, {"Kubernetes"})
+        with patch.object(run, "extract") as extract:
+            for alias in ("k8s", "쿠버네티스", "Kubernetes"):
+                self.db.execute(
+                    "update public.profiles set owned_skills=%s where user_id=%s",
+                    (["AWS", "Linux", alias], self.a),
+                )
+                self.assertEqual(self.process(), "finished")
+                result = self.read(job)
+                self.assertEqual(result["skills"], original["skills"])
+                self.assertEqual(result["recommendation_status"], "empty")
+                self.assertEqual(result["courses"], [])
+            extract.assert_not_called()
 
     def test_shared_source_profiles_and_private_copy(self) -> None:
         with patch.object(run, "extract", wraps=run.extract) as extract:

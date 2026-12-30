@@ -50,3 +50,24 @@ test('rejects malformed or impossible historical counts', () => {
   expect(() => parseDemand({ ...data, roles: [{ ...market, total_postings: 5 }] })).toThrow()
   expect(() => parseDemand({ ...data, source: 'unknown' })).toThrow()
 })
+
+test('counts aliases once without merging distinct or unknown skills', () => {
+  const skills = ['k8s', 'Kubernetes', '쿠버네티스', 'Java', 'JavaScript', 'X-Y', 'XY']
+  expect(uniqueSkills(skills)).toEqual(['k8s', 'Java', 'JavaScript', 'X-Y', 'XY'])
+  const result = compareDemand([{ role, skills }], role, market)
+  expect(result.rows[0]).toEqual({ skill: 'Kubernetes', count: 1, market: 165 })
+})
+
+test.each([['cloud_engineer', role], ['ai_engineer', 'AI 엔지니어']])(
+  'combines %s and its label but keeps custom roles separate', (code, label) => {
+    const saved = [{ role: code, skills: ['Linux'] }, { role: label, skills: [] }, { role: code + '2', skills: [] }]
+    for (const selected of [code, label]) {
+      expect(compareDemand(saved, selected)).toMatchObject({ total: 2, rows: [{ skill: 'Linux', count: 1 }] })
+    }
+  },
+)
+
+test('matches common Korean spellings without conflating Java and JavaScript', () => {
+  expect(uniqueSkills(['Java', '자바', 'JavaScript', '자바스크립트', 'Terraform', '테라폼', 'Python', 'Python3']))
+    .toEqual(['Java', 'JavaScript', 'Terraform', 'Python'])
+})

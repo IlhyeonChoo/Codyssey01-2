@@ -9,8 +9,11 @@ import { StageSelect } from './StageSelect'
 import styles from './JobForm.module.css'
 
 type Props = {
-  initialValue?: JobInput
+  initialValue?: undefined
   onSubmit: (input: JobInput, signal: AbortSignal) => Promise<Job>
+} | {
+  initialValue: Job
+  onSubmit: (patch: Partial<JobInput>) => Promise<Job>
 }
 
 type Errors = Partial<Record<'company' | 'title' | 'role' | 'url', string>>
@@ -64,6 +67,7 @@ export function JobForm({ initialValue, onSubmit }: Props) {
     skills: initialValue?.skills.join(', ') ?? '',
     is_starred: initialValue?.is_starred ?? false,
   }))
+  const original = useRef(draft)
   const [errors, setErrors] = useState<Errors>({})
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -111,7 +115,16 @@ export function JobForm({ initialValue, onSubmit }: Props) {
     request.current = controller
     setPending(true)
     try {
-      const job = await onSubmit(input, controller.signal)
+      let job: Job
+      if (initialValue) {
+        // Compare the original form values before normalizing untouched fields.
+        const changed = (Object.keys(draft) as (keyof JobInput)[])
+          .filter(key => draft[key] !== original.current[key])
+        const patch = Object.fromEntries(changed.map(key => [key, input[key]]))
+        job = changed.length ? await onSubmit(patch) : initialValue
+      } else {
+        job = await onSubmit(input, controller.signal)
+      }
       if (!controller.signal.aborted) navigate(`/jobs/${job.id}`, { replace: true })
     } catch {
       if (!controller.signal.aborted) {

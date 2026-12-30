@@ -193,7 +193,8 @@ test('validates changes, preserves hidden metadata and opens the updated detail'
   submit()
   expect(await screen.findByRole('heading', { name: '수정된 공고' })).toBeDefined()
   const payload = api.updateJob.mock.calls[0][1]
-  expect(payload).toMatchObject({ skills: ['AWS', 'Linux'], industry: 'IT', region: '서울' })
+  expect(payload).toEqual({ title: '수정된 공고', role: '개발', url: 'https://example.org', skills: ['AWS', 'Linux'] })
+  expect(await api.getJob(job.id)).toMatchObject({ industry: 'IT', region: '서울' })
   for (const key of ['user_id', 'posting_id', 'id', 'created_at', 'updated_at']) {
     expect(payload).not.toHaveProperty(key)
   }
@@ -247,4 +248,22 @@ test('rolls the preview over at midnight while the form stays open', () => {
   expect(screen.getByText('D-1')).toBeDefined()
   act(() => vi.advanceTimersByTime(1000))
   expect(screen.getByText('D-Day')).toBeDefined()
+})
+
+test('keeps another tab’s stage when saving only the memo', async () => {
+  const initial = makeJob({ skills: ['AWS', 'Linux'], role: 'cloud_engineer' })
+  let latest = initial
+  api.getJob.mockImplementation(async () => latest)
+  api.updateJob.mockImplementation(async (_, patch) => {
+    latest = { ...latest, ...patch }
+    return latest
+  })
+  open(`/jobs/${initial.id}/edit`)
+  await screen.findByDisplayValue(initial.title)
+  latest = { ...initial, stage: '면접' }
+  change(/개인 메모/, '면접 준비')
+  submit()
+  await screen.findByRole('heading', { name: initial.title })
+  expect(latest).toMatchObject({ stage: '면접', memo: '면접 준비' })
+  expect(api.updateJob).toHaveBeenCalledWith(initial.id, { memo: '면접 준비' })
 })

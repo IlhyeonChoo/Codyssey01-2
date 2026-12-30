@@ -22,12 +22,26 @@ async function ownerId(expectedOwner?: string): Promise<string> {
 }
 
 export async function listJobs(): Promise<Job[]> {
-  const { data, error } = await getSupabase().from('jobs')
-    .select('*')
-    .eq('user_id', await ownerId())
-    .order('created_at', { ascending: false })
-  if (error) throw error
-  return data
+  const owner = await ownerId()
+  const jobs: Job[] = []
+  while (true) {
+    // A server cap can be smaller than the requested page. Seek past the last
+    // row using both columns so ties and new inserts cannot shift the boundary.
+    const last = jobs.at(-1)
+    let query = getSupabase().from('jobs')
+      .select('*', { count: 'exact' })
+      .eq('user_id', owner)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1000)
+    if (last) {
+      query = query.or(`created_at.lt.${last.created_at},and(created_at.eq.${last.created_at},id.lt.${last.id})`)
+    }
+    const { data, error, count } = await query
+    if (error) throw error
+    jobs.push(...data)
+    if (!data.length || data.length === count) return jobs
+  }
 }
 
 async function findJob(key: 'id' | 'posting_id', value: string, expectedOwner?: string): Promise<Job | null> {

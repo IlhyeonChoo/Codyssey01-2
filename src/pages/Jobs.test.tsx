@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { makeJob } from '../lib/jobFixture'
 import { listJobs, updateJob } from '../lib/jobs'
 import { listInterests } from '../lib/interests'
 import { summarizeJobs } from '../lib/summary'
 import { Jobs } from './Jobs'
+import { Skills } from './Skills'
 
 let currentUser = 'owner'
 vi.mock('../auth/AuthContext', () => ({ useAuth: () => ({ user: { id: currentUser } }) }))
@@ -115,4 +116,36 @@ test('displays a failed interests lookup as a retryable error only when needed',
   expect(screen.queryByText(web.title)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '필터 초기화' }))
   expect(screen.getByText(web.title)).toBeDefined()
+})
+
+vi.mock('../hooks/useProfile', () => ({
+  useProfile: () => ({ data: [], recoverable: [], loading: false }),
+}))
+
+test('opens only the matching coded posting from a demand link while offline', async () => {
+  vi.mocked(listJobs).mockResolvedValue([{ ...cloud, role: 'cloud_engineer' }, { ...web, role: cloud.role }])
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+  try {
+    render(<MemoryRouter initialEntries={['/skills?' + new URLSearchParams({ role: cloud.role })]}>
+      <Routes>
+        <Route path="/skills" element={<Skills />} />
+        <Route path="/jobs" element={<Jobs />} />
+      </Routes>
+    </MemoryRouter>)
+    await screen.findByRole('alert')
+    fireEvent.click(await screen.findByRole('link', { name: 'Terraform' }))
+    await screen.findByText(cloud.title)
+    expect(screen.getAllByRole('article')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '필터' }))
+    expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '직무' }).options).toHaveLength(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+test('accepts a legacy role code and skill alias for a labelled posting', async () => {
+  vi.mocked(listJobs).mockResolvedValue([{ ...cloud, role: 'AI 엔지니어', skills: ['Kubernetes'] }, web])
+  showJobs('/jobs?role=ai_engineer&skill=k8s')
+  await screen.findByText(cloud.title)
+  expect(screen.queryByText(web.title)).toBeNull()
 })

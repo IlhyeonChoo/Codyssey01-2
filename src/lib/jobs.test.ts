@@ -1,6 +1,8 @@
 import { createClient, type Session } from '@supabase/supabase-js'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { makeJob } from './jobFixture'
+import { compareDemand } from './demand'
+import { summarizeJobs } from './summary'
 import { createJob, deleteJob, getJob, listJobs, updateJob } from './jobs'
 
 const request = vi.fn<typeof fetch>()
@@ -77,4 +79,25 @@ test('does not insert a draft into a different account after a cross-tab login',
   request.mockResolvedValueOnce(Response.json(job))
   await expect(createJob(job, 'manual-draft', 'previous-owner')).rejects.toThrow()
   expect(request).not.toHaveBeenCalled()
+})
+
+test('reads capped pages across tied creation times for both summaries', async () => {
+  const rows = ['c', 'b', 'a'].map(id => makeJob({ id, stage: '면접' }))
+  request.mockResolvedValueOnce(Response.json(rows.slice(0, 2), { headers: { 'Content-Range': '0-1/3' } }))
+    .mockResolvedValueOnce(Response.json(rows.slice(2), { headers: { 'Content-Range': '0-0/1' } }))
+    .mockResolvedValueOnce(Response.json([]))
+  const jobs = await listJobs()
+  expect(jobs.map(item => item.id)).toEqual(['c', 'b', 'a'])
+  expect(summarizeJobs(jobs, '2026-12-31').stages['면접']).toBe(3)
+  expect(compareDemand(jobs, job.role).total).toBe(3)
+  const pages = request.mock.calls.map(([url]) => new URL(String(url)).searchParams)
+  expect(pages[0].get('order')).toBe('created_at.desc,id.desc')
+  expect(pages[1].get('or')).toBe(`(created_at.lt.${job.created_at},and(created_at.eq.${job.created_at},id.lt.b))`)
+  expect(pages.every(page => page.get('user_id') === 'eq.owner')).toBe(true)
+})
+
+test('rejects a partial list when the next page fails', async () => {
+  request.mockResolvedValueOnce(Response.json([job], { headers: { 'Content-Range': '0-0/2' } }))
+    .mockResolvedValueOnce(Response.json({ message: 'unavailable' }, { status: 403 }))
+  await expect(listJobs()).rejects.toBeDefined()
 })

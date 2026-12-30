@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { fetchProfile, saveProfile } from '../providers'
 
-type Profile = { owner: string; data: string[] | null; error: string | null }
+type Profile = { owner: string; saveVersion?: number; data: string[] | null; error: string | null }
 
 export function useProfileState() {
   const owner = useAuth().user?.id
@@ -24,12 +24,15 @@ export function useProfileState() {
   async function save(skills: string[] | null) {
     if (!owner) throw new Error('Login required')
     const data = await saveProfile(owner, skills)
-    setState(previous => previous?.owner === owner ? { owner, data, error: null } : previous)
+    setState(previous => previous?.owner === owner ? {
+      owner, data, error: null, saveVersion: (previous.saveVersion ?? 0) + 1,
+    } : previous)
   }
 
   const current = state?.owner === owner ? state : null
   return {
     data: current?.data ?? null,
+    saveVersion: current?.saveVersion ?? 0,
     loading: Boolean(owner && !current),
     error: current?.error ?? null,
     save,

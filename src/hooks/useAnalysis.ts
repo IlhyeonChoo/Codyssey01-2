@@ -1,14 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import type { Analysis } from '../lib/gap'
 import type { Job } from '../lib/jobs'
 import { readAnalysis, requestAnalysis } from '../providers'
+import { ProfileContext } from './useProfile'
 
 type Result = { key: string; data: Analysis | null; error: string | null }
 
 export function useAnalysis({ id, user_id, updated_at }: Job) {
   const owner = useAuth().user?.id
-  const key = owner && owner === user_id ? [owner, id, updated_at].join('/') : null
+  // Profile saves invalidate recommendations without changing the posting version.
+  const saveVersion = useContext(ProfileContext)?.saveVersion ?? 0
+  const key = owner && owner === user_id ? [owner, id, updated_at, saveVersion].join('/') : null
   const [state, setState] = useState<Result | null>(null)
   const [revision, setRevision] = useState(0)
   const [submitting, setSubmitting] = useState(false)

@@ -5,6 +5,7 @@ import { updateJob, type Job } from '../lib/jobs'
 import { DeadlineBadge } from './DeadlineBadge'
 import { SkillTag } from './SkillTag'
 import { StageSelect } from './StageSelect'
+import { roleLabel } from '../lib/roles'
 import styles from './JobCard.module.css'
 
 type JobCardProps = {
@@ -55,7 +56,7 @@ export function JobCard({ job, onSaved, onSkill, selectedSkill = '' }: JobCardPr
       </div>
       <h2 id={titleId}><Link to={`/jobs/${job.id}`}>{job.title}</Link></h2>
       <div className={styles.meta}>
-        {[job.role, job.region, job.career].filter(Boolean).join(' · ')}
+        {[roleLabel(job.role), job.region, job.career].filter(Boolean).join(' · ')}
       </div>
       {tags.length > 0 && (
         <div className={styles.skills}>

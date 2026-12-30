@@ -7,6 +7,7 @@ import { FormField } from '../components/FormField'
 import { Loading } from '../components/Loading'
 import { useInterests } from '../hooks/useInterests'
 import type { Interest } from '../lib/interests'
+import { roleLabel } from '../lib/roles'
 import styles from './Interests.module.css'
 
 export function Interests() {
@@ -120,12 +121,12 @@ function InterestSettings() {
               <span className={row.active ? styles.active : 'muted'}>
                 {row.active ? '사용 중' : '일시정지 중'}
               </span>
-              {row.role && <p>직종 <strong>{row.role}</strong></p>}
+              {row.role && <p>직종 <strong>{roleLabel(row.role)}</strong></p>}
               {row.field && <p>분야 <strong>{row.field}</strong></p>}
               <fieldset
                 className="actions"
                 disabled={Boolean(pending || editing)}
-                aria-label={[row.role, row.field].filter(Boolean).join(' · ')}
+                aria-label={[row.role && roleLabel(row.role), row.field].filter(Boolean).join(' · ')}
               >
                 <button className="secondary" onClick={() => edit(row)}>수정</button>
                 <button

@@ -1,3 +1,5 @@
+import { skillKey } from './demand'
+import { roleLabel } from './roles'
 import type { Job } from './jobs'
 
 export type InterestInput = {
@@ -16,17 +18,17 @@ const linkedSkills = new Map([
   ['인프라 자동화', ['terraform', 'ansible']],
 ])
 
-function normalize(value: string) {
-  return value.trim().toLowerCase()
+function normalizeRole(value: string) {
+  return roleLabel(value).trim().toLowerCase()
 }
 
 export function matchesInterests(job: Pick<Job, 'role' | 'skills'>, interests: Interest[]): boolean {
-  const role = normalize(job.role)
-  const skills = new Set(job.skills.map(normalize))
+  const role = normalizeRole(job.role)
+  const skills = new Set(job.skills.map(skillKey))
   return interests.some(interest => {
-    if (!interest.active || (interest.role && normalize(interest.role) !== role)) return false
+    if (!interest.active || (interest.role && normalizeRole(interest.role) !== role)) return false
     if (!interest.field) return Boolean(interest.role)
-    const field = normalize(interest.field)
+    const field = skillKey(interest.field)
     return skills.has(field) || linkedSkills.get(field)?.some(skill => skills.has(skill))
   })
 }

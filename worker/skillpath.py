@@ -3,16 +3,23 @@
 from urllib.parse import urlsplit
 
 
+def _canonical(name: str) -> str:
+    from pipeline.aliases import normalize_skill
+
+    return normalize_skill(name.strip()) or name.strip()
+
+
 def _unique(skills: list[dict]) -> list[dict]:
     """Prefer a confirmed match, then a requirement, preserving encounter order."""
     best = {}
     for skill in skills:
-        key = skill["normalized"].strip().lower()
+        name = _canonical(skill["normalized"])
+        key = name.lower()
         if not key:
             continue
         priority = (skill["confidence"] == "high", skill["type"] == "required")
         if key not in best or priority > best[key][0]:
-            best[key] = (priority, skill)
+            best[key] = (priority, {**skill, "normalized": name})
     return [skill for _, skill in best.values()]
 
 
@@ -61,15 +68,14 @@ def gap_skills(skills: list[dict], owned_skills: list[str] | None) -> list[str]:
     """Prioritize required gaps within SkillPath's per-call recommendation limit."""
     if owned_skills is None:
         return []
-    owned = {value.strip().lower() for value in owned_skills}
+    owned = {_canonical(value).lower() for value in owned_skills}
     confirmed = [
         row
         for row in _unique(skills)
-        if row["confidence"] == "high"
-        and row["normalized"].strip().lower() not in owned
+        if row["confidence"] == "high" and row["normalized"].lower() not in owned
     ]
     confirmed.sort(key=lambda row: row["type"] != "required")
-    return [row["normalized"].strip() for row in confirmed]
+    return [row["normalized"] for row in confirmed]
 
 
 def recommend(

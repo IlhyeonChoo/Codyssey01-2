@@ -10,6 +10,7 @@ import { SkillTag } from '../components/SkillTag'
 import { StageSelect } from '../components/StageSelect'
 import { useJob, useTodayKst } from '../hooks/useJobs'
 import { deleteJob, updateJob, type Job, type Stage } from '../lib/jobs'
+import { roleLabel } from '../lib/roles'
 import styles from './JobDetail.module.css'
 
 function Details({ initial }: { initial: Job }) {
@@ -78,7 +79,7 @@ function Details({ initial }: { initial: Job }) {
         {pending && <span role="status">처리 중…</span>}
         {error && <p role="alert" className="error">{error}</p>}
         <dl className={styles.metadata}>
-          <div><dt>직무</dt><dd>{job.role}</dd></div>
+          <div><dt>직무</dt><dd>{roleLabel(job.role)}</dd></div>
           <div><dt>산업</dt><dd>{job.industry || '미입력'}</dd></div>
           <div><dt>게시일</dt><dd>{job.posted_at || '미입력'}</dd></div>
           <div><dt>지역</dt><dd>{job.region || '미입력'}</dd></div>

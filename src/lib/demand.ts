@@ -1,4 +1,6 @@
+import { roleLabel } from './roles'
 import type { Job } from './jobs'
+import publicAliases from './skillAliases.json'
 
 export type MarketRole = {
   code: string
@@ -13,8 +15,18 @@ export type Demand = {
   roles: MarketRole[]
 }
 
+// Only ship common spellings, independent of the private SkillPath checkout.
+const aliases = new Map<string, string>()
+for (const [name, variants] of Object.entries(publicAliases)) {
+  for (const variant of [name, ...variants]) aliases.set(aliasKey(variant), name.toLowerCase())
+}
+
+function aliasKey(value: string) {
+  return value.toLowerCase().replace(/[\s_·./()-]/g, '')
+}
+
 export function skillKey(skill: string) {
-  return skill.trim().toLowerCase()
+  return aliases.get(aliasKey(skill)) ?? skill.trim().toLowerCase()
 }
 
 export function uniqueSkills(skills: string[]) {
@@ -47,7 +59,8 @@ export function parseDemand(value: unknown): Demand {
 }
 
 export function compareDemand(jobs: Pick<Job, 'role' | 'skills'>[], role: string, market?: MarketRole) {
-  const selected = jobs.filter(job => job.role === role)
+  const label = roleLabel(role)
+  const selected = jobs.filter(job => roleLabel(job.role) === label)
   const rows = new Map<string, { skill: string; count: number; market: number | null }>()
   for (const { skill, postings } of market?.skills ?? []) {
     rows.set(skillKey(skill), { skill, count: 0, market: postings })

@@ -181,6 +181,26 @@ test('does not render unsafe or unrelated course links', () => {
   expect(screen.queryByRole('link', { name: /EKS 입문/ })).toBeNull()
 })
 
+const maxBody = '한'.repeat(25000 - '<posting>\n\n</posting>'.length - 1) + '🚀'
+
+test('permits the complete 25000 character local message', () => {
+  show(null, maxBody, null, 'local')
+  expect(screen.getByRole('button', { name: '분석 요청' })).toBeDefined()
+})
+
+test.each(['new', 'failed'])('directs an oversized %s local analysis to editing without retry', state => {
+  show(state === 'new' ? null : { ...analysis, status: 'failed', mode: 'local' }, maxBody + '한', null, 'local')
+  expect(screen.getByRole('alert').textContent).toContain('본문을 줄여')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.getByRole('link', { name: '공고 수정' }).getAttribute('href')).toBe(`/jobs/${makeJob().id}/edit`)
+  expect(request).not.toHaveBeenCalled()
+})
+
+test('keeps the local message limit separate from sample analysis', () => {
+  show(null, maxBody + '한', null, 'sample')
+  expect(screen.getByRole('button', { name: '분석 요청' })).toBeDefined()
+})
+
 test('hides a cached Kubernetes course after an alias closes the gap', () => {
   show({ ...analysis, owned_skills: ['AWS', 'Linux', 'k8s'] })
   expect(screen.getByRole('heading', { name: '필수 3/3' })).toBeDefined()

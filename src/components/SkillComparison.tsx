@@ -4,8 +4,9 @@ import { useAnalysis } from '../hooks/useAnalysis'
 import { useProfile } from '../hooks/useProfile'
 import { workerEnabled, type AnalysisMode } from '../lib/analysisMode'
 import { skillKey, uniqueSkills } from '../lib/demand'
-import { compareSkills, type Analysis, type ComparedSkill, type Course } from '../lib/gap'
+import { compareSkills, exceedsLocalLimit, type Analysis, type ComparedSkill, type Course } from '../lib/gap'
 import type { Job } from '../lib/jobs'
+import { supportedRole } from '../lib/roles'
 import { ErrorState } from './ErrorState'
 import { Loading } from './Loading'
 import styles from './SkillComparison.module.css'
@@ -15,8 +16,8 @@ type Match = Pick<ComparedSkill, 'normalized' | 'owned'> & { evidence?: string }
 export function SkillPathLink({ role }: { role: string }) {
   const hint = useId()
   const url = new URL('https://skillpath.ilhyeon.com/')
-  if (role === '클라우드 엔지니어' || role === 'cloud_engineer') url.searchParams.set('job', 'cloud_engineer')
-  if (role === 'AI 엔지니어' || role === 'ai_engineer') url.searchParams.set('job', 'ai_engineer')
+  const supported = supportedRole(role)
+  if (supported) url.searchParams.set('job', supported.code)
 
   return (
     <div className={styles.consultation}>
@@ -121,6 +122,14 @@ function AnalysisResults({ job }: { job: Job }) {
   const { data, mode, loading, error, reload, request } = useAnalysis(job)
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (!mode || loading) return <Loading label="분석 결과를 불러오는 중…" />
+  if (mode === 'local' && data?.status !== 'ready' && exceedsLocalLimit(job.text)) {
+    return (
+      <p role="alert" className="error">
+        개인 GPU 분석은 안내 문구를 포함해 25,000자까지 가능해요. 공고 본문을 줄여 주세요.{' '}
+        <Link to={`/jobs/${job.id}/edit`}>공고 수정</Link>
+      </p>
+    )
+  }
   if (!data) {
     return (
       <div className={styles.request}>

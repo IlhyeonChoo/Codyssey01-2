@@ -228,6 +228,20 @@ test('discards an old account save and its pending timer on account change', asy
   }
 })
 
+test('does not keep polling oversized local jobs requeued after an edit', async () => {
+  vi.useFakeTimers()
+  try {
+    api.resolveAnalysisMode.mockResolvedValue('local')
+    api.readAnalysis.mockResolvedValue({ status: 'pending' })
+    renderHook(() => useAnalysis(makeJob({ text: '한'.repeat(25001) })))
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(api.readAnalysis).toHaveBeenCalledOnce()
+    expect(api.requestAnalysis).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('submits a stale recommendation only on explicit refresh', async () => {
   const job = makeJob({ text: 'AWS' })
   api.readAnalysis.mockResolvedValueOnce({ status: 'ready', recommendations_stale: true })

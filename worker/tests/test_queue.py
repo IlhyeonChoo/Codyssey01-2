@@ -103,6 +103,26 @@ class QueueTests(unittest.TestCase):
                 self.assertEqual(result["courses"], [])
             extract.assert_not_called()
 
+    def test_local_message_matches_browser_limit(self) -> None:
+        from ai import extract
+
+        prompt = extract.prompt_of(extract.DEFAULT_PROMPT)
+        self.assertEqual(
+            prompt.user_message(self.body), f"<posting>\n{self.body}\n</posting>"
+        )
+
+        self.body = "한" * (25001 - len(prompt.user_message("")))
+        job = self.queue(self.a, [])
+        self.request(job, "local")
+        gpu = run.LocalLLM("lan", "192.168.1.100", "gpu-test", "test")
+        with patch.object(run.LocalLLM, "_post") as post:
+            self.assertEqual(run.process_one(self.db, "local", gpu), "failed")
+            self.assertEqual(self.read(job)["status"], "failed")
+            self.assertIsNone(run.process_one(self.db, "local", gpu))
+            post.assert_not_called()
+        self.db.execute("update public.jobs set text='AWS' where id=%s", (job,))
+        self.assertEqual(self.read(job)["status"], "pending")
+
     def test_revoked_local_request_is_skipped_without_blocking_sample(self) -> None:
         first = self.queue(self.a, [])
         self.request(first, "local")
@@ -252,8 +272,7 @@ class QueueTests(unittest.TestCase):
         self.assertNotIn("memo", work)
         self.assertFalse(self.process())
         self.db.execute(
-            "update jobtrack_private.requests "
-                    "set leased_until=now()-interval '1 hour'"
+            "update jobtrack_private.requests set leased_until=now()-interval '1 hour'"
         )
         newer = self.scalar("select jobtrack_private.claim('sample')")
         self.assertNotEqual(work["lease"], newer["lease"])

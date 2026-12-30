@@ -29,6 +29,13 @@ export type Analysis = {
 
 export type ComparedSkill = Skill & { owned: boolean | null }
 
+export function exceedsLocalLimit(text: string) {
+  // SkillPath v3 wraps the body. Count Unicode code points as Python len() does.
+  const maxBody = 25000 - '<posting>\n\n</posting>'.length
+  if (text.length <= maxBody) return false
+  return text.length > maxBody * 2 || Array.from(text).length > maxBody
+}
+
 function priority(skill: Skill) {
   if (skill.confidence !== 'high') return 0
   return skill.type === 'required' ? 2 : 1

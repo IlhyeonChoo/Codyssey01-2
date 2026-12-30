@@ -103,3 +103,28 @@ class LocalLLMTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LocalLLM.load().extract("AWS")
         self.sp.to_contract.assert_not_called()
+
+    def test_final_message_limit_counts_prompt_and_never_truncates(self) -> None:
+        gpu = LocalLLM.load()
+        prefix = "extract\n"
+        self.sp.prompt_of.return_value.user_message = lambda text: prefix + text
+        text = "한" * (25000 - len(prefix))
+        self.run.side_effect = [
+            Mock(stdout=b'{"model_info":{"family":"test"}}'),
+            Mock(
+                stdout=json.dumps(
+                    {
+                        "message": {"content": '{"skills":[]}'},
+                        "done": True,
+                        "done_reason": "stop",
+                    }
+                )
+            ),
+        ]
+        gpu.extract(text)
+        sent = json.loads(self.run.call_args.kwargs["input"])
+        self.assertEqual(sent["messages"][-1]["content"], prefix + text)
+        self.run.reset_mock()
+        with self.assertRaises(ValueError):
+            gpu.extract(text + "한")
+        self.run.assert_not_called()

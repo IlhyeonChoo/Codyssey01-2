@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import type { AnalysisMode } from '../lib/analysisMode'
-import type { Analysis } from '../lib/gap'
+import { exceedsLocalLimit, type Analysis } from '../lib/gap'
 import type { Job } from '../lib/jobs'
 import { readAnalysis, requestAnalysis, resolveAnalysisMode } from '../providers'
 import { ProfileContext } from './useProfile'
@@ -14,7 +14,7 @@ type Result = {
   submit?: () => Promise<void>
 }
 
-export function useAnalysis({ id, user_id, updated_at }: Job) {
+export function useAnalysis({ id, user_id, updated_at, text }: Job) {
   const owner = useAuth().user?.id
   // Profile saves invalidate recommendations without changing the posting version.
   const saveVersion = useContext(ProfileContext)?.saveVersion ?? 0
@@ -64,9 +64,11 @@ export function useAnalysis({ id, user_id, updated_at }: Job) {
         const data = await readAnalysis(id, updated_at, mode)
         if (!active) return
         // Bind the action to the same account, posting version and mode as the notice.
-        const canRequest = !data || data.recommendations_stale ||
-          data.status === 'failed' || data.recommendation_status === 'failed'
+        const blocked = mode === 'local' && data?.status !== 'ready' && exceedsLocalLimit(text)
+        const canRequest = !blocked && (!data || data.recommendations_stale ||
+          data.status === 'failed' || data.recommendation_status === 'failed')
         setState({ key: current, data, mode, error: null, submit: canRequest ? () => submit(mode) : undefined })
+        if (blocked) return
         if (data?.status === 'pending' || data?.recommendation_status === 'pending') {
           timer = window.setTimeout(() => load(mode), delay)
           delay = Math.min(delay * 2, 30000)
@@ -80,7 +82,7 @@ export function useAnalysis({ id, user_id, updated_at }: Job) {
       active = false
       window.clearTimeout(timer)
     }
-  }, [key, id, updated_at, revision])
+  }, [key, id, updated_at, text, revision])
 
   function reload() {
     setState(null)

@@ -90,7 +90,12 @@ def poll(db, mode: str, interval: int) -> None:
     """Keep one connection open and reload the local route before claiming work."""
     ready = False
     while True:
-        gpu = LocalLLM.load() if mode == "local" else None
+        try:
+            gpu = LocalLLM.load() if mode == "local" else None
+        except (KeyError, ValueError, TypeError, OSError):
+            print("GPU configuration unavailable; retrying", file=sys.stderr)
+            time.sleep(interval)
+            continue
         outcome = process_one(db, mode, gpu)
         if not ready:
             print(mode, "queue connected", flush=True)
@@ -141,19 +146,28 @@ def main() -> int:
 
             if not COURSES_CSV.is_file():
                 parser.error("Local analysis requires the SkillPath course catalog")
-            try:
-                gpu = LocalLLM.load()
-            except (KeyError, ValueError, TypeError, OSError):
-                parser.error("Check gpu.toml and JOBTRACK_LLM_NETWORK")
-            if args.check:
-                return check_gpu(gpu)
+            if args.poll_seconds is None:
+                try:
+                    gpu = LocalLLM.load()
+                except (KeyError, ValueError, TypeError, OSError):
+                    parser.error("Check gpu.toml and JOBTRACK_LLM_NETWORK")
+                if args.check:
+                    return check_gpu(gpu)
     except ImportError:
         parser.error("Add the SkillPath checkout and its dependencies to PYTHONPATH")
+    if args.poll_seconds is not None:
+        while True:
+            try:
+                with psycopg.connect(url, autocommit=True, connect_timeout=10) as db:
+                    poll(db, args.mode, args.poll_seconds)
+            except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+                # Resume by claiming work again, never replay an uncertain finish.
+                print(f"Reconnecting ({type(exc).__name__})", file=sys.stderr)
+                time.sleep(args.poll_seconds)
+
     counts = {"finished": 0, "failed": 0, "discarded": 0}
     try:
         with psycopg.connect(url, autocommit=True, connect_timeout=10) as db:
-            if args.poll_seconds is not None:
-                poll(db, args.mode, args.poll_seconds)
             for _ in range(args.limit):
                 outcome = process_one(db, args.mode, gpu)
                 if outcome is None:

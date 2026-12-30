@@ -268,6 +268,21 @@ test('keeps another tab’s stage when saving only the memo', async () => {
   expect(api.updateJob).toHaveBeenCalledWith(initial.id, { memo: '면접 준비' })
 })
 
+test.each(['new', 'edit'])('saves a long posting intact on %s', async action => {
+  const job = makeJob()
+  const text = '한'.repeat(25001)
+  api.getJob.mockResolvedValue(job)
+  const save = action === 'new' ? api.createJob : api.updateJob
+  save.mockReturnValue(new Promise(() => {}))
+  open(action === 'new' ? '/jobs/new' : `/jobs/${job.id}/edit`)
+  await screen.findByLabelText(/공고 본문/)
+  if (action === 'new') fillRequired()
+  change(/공고 본문/, text)
+  submit()
+  await waitFor(() => expect(save).toHaveBeenCalledOnce())
+  expect(save.mock.calls[0][action === 'new' ? 0 : 1].text).toBe(text)
+})
+
 function loseEditResponse(losses = 1) {
   let saved = makeJob({ memo: 'A' })
   api.getJob.mockImplementation(async () => saved)

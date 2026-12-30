@@ -5,3 +5,9 @@ docs/
 node_modules/
 dist/
 coverage/
+worker/
+deploy/
+.venv/
+/supabase/
+README.md
+assets/screenshots/

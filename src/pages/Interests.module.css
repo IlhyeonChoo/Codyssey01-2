@@ -2,13 +2,14 @@
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   align-items: start;
-  gap: 24px;
+  gap: 20px;
 }
 
 .form,
 .saved {
   display: grid;
   gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
   line-height: 1.6;
 }
 
@@ -16,8 +17,8 @@
   margin: 0;
 }
 
-.columns h2 {
-  font-size: 21px;
+.columns p {
+  font-size: 15px;
 }
 
 .list {
@@ -51,6 +52,9 @@
 
 .active {
   color: var(--accent);
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #eaf1fc;
 }
 
 .saved a {

@@ -6,3 +6,8 @@ dist/
 !.env.example
 .vercel/
 coverage/
+
+__pycache__/
+.venv/
+.ruff_cache/
+supabase/.temp/

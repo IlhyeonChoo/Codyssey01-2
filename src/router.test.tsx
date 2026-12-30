@@ -4,6 +4,8 @@ import { expect, test, vi } from 'vitest'
 import { AppRoutes } from './router'
 import { makeJob } from './lib/jobFixture'
 
+vi.mock('./providers', () => ({ fetchProfile: vi.fn(async () => null), saveProfile: vi.fn() }))
+
 vi.mock('./auth/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'router-user' }, loading: false, error: null }),
 }))
@@ -36,6 +38,7 @@ test.each([
   ['/jobs/42', '공고 상세'],
   ['/jobs/42/edit', '공고 수정'],
   ['/interests', '관심 설정'],
+  ['/skills', '역량 비교'],
   ['/unknown/path', '페이지를 찾을 수 없어요'],
 ])('opens %s directly', (path, name) => {
   renderPath(path)
@@ -72,4 +75,38 @@ test('highlights the current section and closes the mobile menu after navigation
   fireEvent.click(menu.getByRole('link', { name: '관심 설정' }))
   expect(await screen.findByRole('heading', { name: '관심 설정' })).toBeDefined()
   expect(screen.getByRole('button', { name: '메뉴' }).getAttribute('aria-expanded')).toBe('false')
+})
+
+test('shows the same saved skills in navigation and the editor with a single read', async () => {
+  const { fetchProfile, saveProfile } = await import('./providers')
+  vi.mocked(fetchProfile).mockClear().mockResolvedValueOnce(['AWS', 'Linux'])
+  vi.mocked(saveProfile).mockResolvedValueOnce(['Kubernetes'])
+  renderPath('/skills')
+  const banner = within(screen.getByRole('banner'))
+  expect(await banner.findByText('AWS')).toBeDefined()
+  expect(screen.getByDisplayValue('AWS, Linux')).toBeDefined()
+  fireEvent.change(screen.getByLabelText('보유 기술'), { target: { value: 'Kubernetes' } })
+  fireEvent.click(screen.getByRole('button', { name: '보유 기술 저장' }))
+  expect(await banner.findByText('Kubernetes')).toBeDefined()
+  expect(banner.queryByText('AWS')).toBeNull()
+  expect(fetchProfile).toHaveBeenCalledTimes(1)
+})
+
+test('focuses the skill editor without resetting the selected role', async () => {
+  renderPath('/skills?role=DevOps')
+  const edit = await screen.findByRole('link', { name: '기술 편집' })
+  expect(edit.getAttribute('href')).toBe('/skills?role=DevOps#owned')
+  fireEvent.click(edit)
+  expect(document.activeElement).toBe(screen.getByLabelText('보유 기술'))
+})
+
+test('returns focus to the mobile menu button when pressing Escape', () => {
+  renderPath('/')
+  const menu = screen.getByRole('button', { name: '메뉴' })
+  fireEvent.click(menu)
+  const link = screen.getByRole('link', { name: '역량 비교' })
+  link.focus()
+  fireEvent.keyDown(link, { key: 'Escape' })
+  expect(menu.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(menu)
 })

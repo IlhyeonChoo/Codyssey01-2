@@ -1,0 +1,140 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { Analysis } from '../lib/gap'
+import { makeJob } from '../lib/jobFixture'
+import { SkillComparison } from './SkillComparison'
+
+const { useAnalysis, request, reload } = vi.hoisted(() => ({
+  useAnalysis: vi.fn(),
+  request: vi.fn(),
+  reload: vi.fn(),
+}))
+
+vi.mock('../hooks/useAnalysis', () => ({ useAnalysis }))
+
+afterEach(() => vi.resetAllMocks())
+
+const course = {
+  step: 1,
+  title: 'EKS 입문',
+  skill: 'Kubernetes',
+  reason: '클러스터 운영을 실습해요.',
+  url: 'https://skillbuilder.aws/learn/sample',
+}
+const analysis: Analysis = {
+  status: 'ready',
+  mode: 'sample',
+  skills: ['AWS', 'Linux', 'Kubernetes'].map(normalized => ({
+    normalized, type: 'required', confidence: 'high', evidence: normalized + ' 경험 필수',
+  })),
+  owned_skills: ['AWS', 'Linux'],
+  recommendation_status: 'ready',
+  courses: [course],
+}
+
+function show(data: Analysis | null, text = 'AWS 경험 필수', error: string | null = null) {
+  useAnalysis.mockReturnValue({ data, request, reload, loading: false, error })
+  render(<MemoryRouter><SkillComparison job={makeJob({ text })} /></MemoryRouter>)
+}
+
+test('skips the hook and the opt-in when there is no text', () => {
+  show(null, '   ')
+  expect(useAnalysis).not.toHaveBeenCalled()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test('only requests extraction after an explicit opt-in', () => {
+  show(null)
+  expect(request).not.toHaveBeenCalled()
+  expect(screen.getByText(/개인 메모는 전송하지 않아요/)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: '분석 요청' }))
+  expect(request).toHaveBeenCalledOnce()
+})
+
+test('shows the sample label, original evidence, skill counts and course order', () => {
+  show({
+    ...analysis,
+    skills: [...analysis.skills, {
+      normalized: 'Docker', type: 'preferred', evidence: '도커', confidence: 'uncertain',
+    }],
+  })
+  expect(screen.getByText(/모의 분석/)).toBeDefined()
+  expect(screen.getByRole('region', { name: '공고별 역량 비교' }).id).toBe('compare')
+  expect(screen.getByText('먼저 채울 기술')).toBeDefined()
+  expect(screen.getByRole('heading', { name: '필수 2/3' })).toBeDefined()
+  expect(screen.getByRole('heading', { name: '우대 요건 없음' })).toBeDefined()
+  expect(screen.getByText('Kubernetes 경험 필수')).toBeDefined()
+  expect(screen.getAllByText('미보유')).toHaveLength(1)
+  expect(screen.getByText('Docker')).toBeDefined()
+  expect(screen.getByText('보유 기술 관리').getAttribute('href')).toBe(
+    '/skills?role=' + encodeURIComponent('클라우드 엔지니어'),
+  )
+  expect(screen.getByRole('link', { name: /EKS 입문/ }).getAttribute('href')).toBe(course.url)
+  expect(screen.getByText(course.reason)).toBeDefined()
+  expect(screen.getByText('1단계 · Kubernetes')).toBeDefined()
+  expect(screen.getByText('교육과정 열기')).toBeDefined()
+})
+
+test('does not suggest a gap or show a sample badge when all requirements are met in live mode', () => {
+  show({
+    ...analysis, mode: 'live', owned_skills: ['AWS', 'Linux', 'Kubernetes'],
+    recommendation_status: 'empty', courses: [],
+  })
+  expect(screen.getByRole('heading', { name: '필수 3/3' })).toBeDefined()
+  expect(screen.queryByText(/모의 분석/)).toBeNull()
+  expect(screen.queryByText('먼저 채울 기술')).toBeNull()
+  expect(screen.queryByText('미보유')).toBeNull()
+})
+
+test('does not mark skills missing or show stale recommendations without a profile', () => {
+  show({ ...analysis, owned_skills: null })
+  expect(screen.getByText('보유 기술 입력 필요')).toBeDefined()
+  expect(screen.queryByText('미보유')).toBeNull()
+  expect(screen.queryByText(/EKS 입문/)).toBeNull()
+})
+
+test('distinguishes a failed read from an extraction request', () => {
+  show(null, 'AWS', '결과 조회 실패')
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(reload).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+})
+
+test('offers a retry after failed extraction without showing previous gaps', () => {
+  show({ ...analysis, status: 'failed' })
+  expect(screen.getByText(/분석 실패/)).toBeDefined()
+  expect(screen.queryByText('미보유')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(request).toHaveBeenCalledOnce()
+})
+
+test('shows a waiting state without stale information while the worker is pending', () => {
+  show({ ...analysis, status: 'pending' })
+  expect(screen.getByRole('status').textContent).toContain('분석 대기')
+  expect(screen.queryByText('미보유')).toBeNull()
+  expect(screen.queryByRole('button')).toBeNull()
+})
+
+test.each([
+  ['empty', /추천할 과정이 없어요/],
+  ['unsupported', /지원하지 않는 직무/],
+  ['pending', /과정을 찾는 중/],
+  ['failed', /추천 실패/],
+] as const)('keeps the comparison when recommendations are %s', (status, message) => {
+  show({ ...analysis, recommendation_status: status })
+  expect(screen.getByText('미보유')).toBeDefined()
+  expect(screen.queryByText(/EKS 입문/)).toBeNull()
+  expect(screen.getByText(message)).toBeDefined()
+  if (status === 'failed') {
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+    expect(request).toHaveBeenCalledOnce()
+  }
+})
+
+test('does not render unsafe or unrelated course links', () => {
+  const courses = ['javascript:alert(1)', 'https://skillbuilder.aws.example.org/', 'blob:https://skillbuilder.aws/1']
+    .map((url, i) => ({ ...course, url, step: i + 1 }))
+  show({ ...analysis, courses })
+  expect(screen.queryByRole('link', { name: /EKS 입문/ })).toBeNull()
+})

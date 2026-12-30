@@ -16,16 +16,19 @@ export function Home() {
   const active = sortJobs(data, order, today)
 
   return (
-    <>
+    <div className={styles.page}>
       <title>진행 중인 공고 · JobTrack</title>
       <div className={styles.heading}>
         <h1>진행 중인 공고</h1>
         {active.length > 0 && (
-          <select aria-label="정렬" value={order}
-            onChange={event => setOrder(event.target.value as SortOrder)}>
-            <option value="deadline">마감 임박순</option>
-            <option value="priority">중요도순</option>
-          </select>
+          <label className={styles.sort}>
+            <span>정렬</span>
+            <select aria-label="정렬" value={order}
+              onChange={event => setOrder(event.target.value as SortOrder)}>
+              <option value="deadline">마감 임박순</option>
+              <option value="priority">중요도순</option>
+            </select>
+          </label>
         )}
       </div>
       {loading ? <Loading label="공고를 불러오는 중…" />
@@ -46,6 +49,6 @@ export function Home() {
             ))}
           </div>
         )}
-    </>
+    </div>
   )
 }

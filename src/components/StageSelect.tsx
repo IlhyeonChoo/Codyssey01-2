@@ -4,12 +4,14 @@ type StageSelectProps = {
   value: Stage
   onChange: (stage: Stage) => void
   disabled?: boolean
+  describedBy?: string
 }
 
-export function StageSelect({ value, onChange, disabled }: StageSelectProps) {
+export function StageSelect({ value, onChange, disabled, describedBy }: StageSelectProps) {
   return (
     <select
       aria-label="지원 단계"
+      aria-describedby={describedBy}
       value={value}
       disabled={disabled}
       onChange={event => onChange(event.target.value as Stage)}

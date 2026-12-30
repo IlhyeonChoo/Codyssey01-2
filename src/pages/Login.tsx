@@ -4,14 +4,15 @@ import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { FormField } from '../components/FormField'
 import { Loading } from '../components/Loading'
-import { getSupabase } from '../lib/supabase'
+import { workerEnabled } from '../lib/analysisMode'
+import { login, register } from '../providers'
 import styles from './Login.module.css'
 
 function returnPath(from: unknown) {
   if (typeof from !== 'string' || !/^\/(?!\/)/.test(from) || from.includes('\\')) return '/'
   if (!URL.canParse(from, location.origin)) return '/'
   const url = new URL(from, location.origin)
-  const internal = /^\/(?:jobs(?:\/[^/]+(?:\/edit)?)?|interests)?\/?$/i
+  const internal = /^\/(?:jobs(?:\/[^/]+(?:\/edit)?)?|interests|skills)?\/?$/i
   return url.origin === location.origin && !url.pathname.startsWith('//') && internal.test(url.pathname)
     ? url.pathname + url.search + url.hash
     : '/'
@@ -39,23 +40,19 @@ export function Login() {
     setConfirmation(false)
     try {
       const credentials = { email: email.trim(), password }
-      const { auth } = getSupabase()
       if (signup) {
-        const { data, error } = await auth.signUp({
-          ...credentials,
-          options: { emailRedirectTo: location.origin + target },
-        })
-        if (error) {
+        const status = await register(credentials, location.origin + target)
+        if (status === 'rejected') {
           setError('가입하지 못했어요. 이메일과 비밀번호 조건을 확인하고 다시 시도해 주세요.')
-        } else if (!data.session) {
+        } else if (status === 'confirmEmail') {
           setPassword('')
           setSignup(false)
           setConfirmation(true)
         }
       } else {
-        const { error } = await auth.signInWithPassword(credentials)
-        if (error) {
-          setError(error.code === 'email_not_confirmed'
+        const status = await login(credentials)
+        if (status !== 'signedIn') {
+          setError(status === 'confirmEmail'
             ? '먼저 이메일의 확인 링크를 열어 주세요.'
             : '이메일과 비밀번호를 확인하고 다시 시도해 주세요.')
         }
@@ -71,10 +68,13 @@ export function Login() {
   return (
     <div className={styles.login}>
       <title>{`${title} · JobTrack`}</title>
-      <div className={styles.intro}>
-        <img src="/folder.svg" width="224" height="160" alt="" />
-        <h2>관심 공고부터 최종 합격까지</h2>
-        <p className="muted">채용 공고를 모아 두고 마감일과 지원 단계를 한눈에 확인하세요.</p>
+      <div>
+        <p><strong>{workerEnabled
+          ? '관심 공고와 지원 단계를 관리하고, SkillPath로 내게 필요한 기술과 AWS 교육과정을 확인하세요.'
+          : '관심 공고와 지원 단계를 관리하고, 공고의 요구 기술을 내 보유 기술과 비교해 보세요.'}</strong></p>
+        <p className={styles.steps}>
+          <span>① 공고 등록</span>›<span>② 역량 비교</span>›<span>③ {workerEnabled ? '학습 추천' : '학습 후보'}</span>
+        </p>
       </div>
       <div className="panel">
         <h1>{title}</h1>
@@ -92,15 +92,17 @@ export function Login() {
             {signup && <small className="muted">비밀번호는 6자 이상 입력해 주세요.</small>}
             {confirmation && <p role="status">이메일로 받은 확인 링크를 열고 로그인해 주세요.</p>}
             {error && <p role="alert" className="error">{error}</p>}
-            <Button disabled={pending}>{pending ? '인증 중…' : signup ? '가입하기' : '로그인'}</Button>
-            <button type="button" className="secondary" disabled={pending} onClick={() => {
-              setSignup(!signup)
-              setError('')
-              setConfirmation(false)
-              setPassword('')
-            }}>
-              {signup ? '로그인으로 돌아가기' : '회원가입'}
-            </button>
+            <div className={styles.buttons}>
+              <Button disabled={pending}>{pending ? '인증 중…' : signup ? '가입하기' : '로그인'}</Button>
+              <button type="button" className="secondary" disabled={pending} onClick={() => {
+                setSignup(!signup)
+                setError('')
+                setConfirmation(false)
+                setPassword('')
+              }}>
+                {signup ? '로그인으로 돌아가기' : '회원가입'}
+              </button>
+            </div>
           </form>
         )}
       </div>

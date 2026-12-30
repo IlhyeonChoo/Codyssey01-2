@@ -9,6 +9,7 @@ import { JobDetail } from './pages/JobDetail'
 import { JobEdit } from './pages/JobEdit'
 import { Jobs } from './pages/Jobs'
 import { NotFound } from './pages/NotFound'
+import { Skills } from './pages/Skills'
 
 export function AppRoutes() {
   return (
@@ -22,6 +23,7 @@ export function AppRoutes() {
           <Route path="jobs/:id" element={<JobDetail />} />
           <Route path="jobs/:id/edit" element={<JobEdit />} />
           <Route path="interests" element={<Interests />} />
+          <Route path="skills" element={<Skills />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Route>

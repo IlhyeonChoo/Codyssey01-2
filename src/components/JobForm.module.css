@@ -5,11 +5,11 @@
   min-width: 0;
   padding: 0;
   border: 0;
-  margin: 0 0 32px;
+  margin: 0 0 24px;
 }
 
 .fields legend {
-  font-size: 19px;
+  font-size: 21px;
   font-weight: 700;
   padding: 0;
   margin-bottom: 16px;
@@ -55,67 +55,13 @@
   accent-color: var(--accent);
 }
 
-.detail {
-  display: grid;
-  gap: 24px;
-  overflow-wrap: anywhere;
-}
-
-.detail > * {
-  min-width: 0;
-}
-
-.summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.detail h2,
-.detail h3,
-.detail p,
-.detail dd {
-  margin: 0;
-}
-
-.detail section,
-.detail dl {
-  padding-top: 20px;
-  border-top: 1px solid var(--border);
-}
-
-.detail section p {
-  white-space: pre-wrap;
-  line-height: 1.75;
-  margin-top: 8px;
-}
-
-.detail dl {
-  display: grid;
-  grid-template-columns: 64px 1fr 64px 1fr;
-  gap: 14px;
-  margin: 0;
-}
-
-.detail dt {
-  color: var(--muted);
-}
-
-.source {
-  justify-self: start;
-  color: var(--accent);
-  font-weight: 700;
+.fields + .fields {
+  margin-top: 36px;
 }
 
 @media (max-width: 720px) {
   .fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
-  }
-
-  .detail dl {
-    grid-template-columns: 64px minmax(0, 1fr);
   }
 }

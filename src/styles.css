@@ -1,0 +1,122 @@
+:where(button, input, select, textarea) {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  min-width: 0;
+}
+
+button, .button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--accent);
+  color: white;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 15px;
+}
+
+button:where(:hover:not(:disabled)), .button:where(:hover) {
+  background: #016354;
+}
+
+button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.secondary, .empty a {
+  color: #006958;
+  background: #e3f6f0;
+}
+
+.secondary:hover, .empty a:hover {
+  background: #cef0e6;
+}
+
+.danger, .error {
+  color: #ac3029;
+}
+
+.danger {
+  background: #fff0ee;
+}
+
+.danger:hover {
+  background: #ffdfda;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.field .error {
+  font-size: 14px;
+}
+
+:where(input:not([type="checkbox"]), textarea, select) {
+  border: 1px solid #bececa;
+  border-radius: 8px;
+  background: white;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 400;
+  max-width: 100%;
+}
+
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+
+.panel {
+  padding: clamp(18px, 3.2vw, 36px);
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 4px 12px #1c4d4305;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.empty {
+  text-align: center;
+  padding-block: clamp(40px, 7vw, 80px);
+}
+
+.empty p {
+  font-weight: 700;
+  font-size: 19px;
+}
+
+.empty a {
+  display: inline-flex;
+  padding: 12px 20px;
+  border-radius: 10px;
+  font-weight: 700;
+}
+
+main h2 {
+  font-size: clamp(19px, 2.5vw, 23px);
+  letter-spacing: -0.04em;
+}

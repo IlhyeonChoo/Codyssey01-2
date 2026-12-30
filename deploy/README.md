@@ -7,7 +7,8 @@
 ### 준비
 
 - 저장소 루트에서 실행합니다. PostgreSQL 15 이상, Python 3.11, uv를 사용합니다.
-- Supabase 프로젝트에는 [001](../supabase/migrations/001_personal.sql), [002](../supabase/migrations/002_skills.sql), [003](../supabase/migrations/003_analysis.sql), [004](../supabase/migrations/004_local_analysis.sql)를 순서대로 적용합니다. 이미 적용한 파일은 건너뜁니다. 일반 PostgreSQL은 아래 3절부터 시작합니다.
+- Supabase 프로젝트에는 [001](../supabase/migrations/001_personal.sql), [002](../supabase/migrations/002_skills.sql), [003](../supabase/migrations/003_analysis.sql), [004](../supabase/migrations/004_local_analysis.sql), [005](../supabase/migrations/005_recommendations.sql)를 순서대로 적용합니다. 이미 적용한 파일은 건너뜁니다. 일반 PostgreSQL은 아래 3절부터 시작합니다.
+- 기존 분석 서비스는 **DB 005 → 워커 → 웹 앱** 순서로 갱신합니다. 004까지 적용된 DB는 새 워커가 보내는 추천 버전과 개인별 대표명을 저장할 수 없습니다. 기존 워커의 실행 권한은 유지됩니다. 이전 추천은 사용자가 상세에서 **추천 갱신**을 누르면 해당 공고의 추출 결과로 다시 계산합니다.
 - [worker-role.sql](worker-role.sql)을 DB 관리자로 한 번 실행합니다. 별도 로그인 역할을 만든 뒤 `jobtrack_worker` 역할만 부여합니다. 이 역할은 작업 가져오기와 결과 저장 함수만 실행합니다. DB 소유자나 관리자 계정으로 상시 실행하지 마세요.
 - 작업 전용 DB 연결 문자열을 서버 환경 변수 `JOBTRACK_DATABASE_URL`에 주입합니다. DB 주소, 인증 정보와 AWS 자격 증명은 서버에서만 관리합니다. Vite 환경 변수와 명령 이력에 넣지 않습니다.
 - 별도로 준비한 SkillPath 체크아웃에서 `backend.api`, `backend.plan`, `pipeline.aliases`를 가져옵니다. 로컬 과정 검증은 해당 프로젝트가 사용하는 별칭 사전과 AWS Skill Builder 과정 표에 의존합니다. 이 저장소에는 원본과 과정 표를 복사하지 않습니다.
@@ -15,7 +16,7 @@
 ### 모의 분석
 
 개발 서버는 기본적으로 모의 분석을 사용합니다. 프로덕션 빌드에서 모의 분석을 사용하려면 `VITE_SKILLPATH_MODE=sample`을 지정합니다.
-아래 작업을 실행할 서버가 없으면 `tags`로 설정해 계정별 보유 기술과 공고 태그만 비교할 수 있습니다. 이때 002까지 적용합니다.
+아래 작업을 실행할 서버가 없으면 `tags`로 설정해 계정별 보유 기술과 공고 태그만 비교할 수 있습니다. 이때 002까지 적용합니다. 태그 비교는 [공개 별칭](../src/lib/skillAliases.json)만 사용합니다. 분석 결과에는 워커가 사용자별로 계산한 기술 대표명을 사용합니다.
 프로덕션 빌드에서 해당 변수를 생략하면 `tags`로 동작합니다. 모든 모드에서 보유 기술은 계정별로 DB에 저장하므로 002까지 적용해야 합니다.
 Vercel에서는 다음 Git 배포에도 모의 분석이 유지되도록 프로젝트의 Production 환경 변수에 `VITE_SKILLPATH_MODE=sample`을 등록합니다.
 
@@ -81,7 +82,7 @@ uv run --python 3.11 worker/run.py --mode sample --poll-seconds 12
 uv run --python 3.11 worker/run.py --mode local --poll-seconds 12
 ```
 
-모드별 추출 결과는 분리합니다. GPU 접근을 해제하려면 관리자가 해당 UUID의 허용 행을 삭제합니다. 이미 인수한 요청은 끝까지 처리될 수 있습니다. 긴급 중단 시에는 GPU 작업 프로세스도 중지합니다. 웹을 이전 Vercel 배포로 되돌려도 계정 데이터와 허용 목록은 유지됩니다.
+모드별 추출 결과는 분리합니다. GPU 접근을 해제하려면 관리자가 해당 UUID의 허용 행을 삭제합니다. 이미 인수한 요청은 끝까지 처리될 수 있습니다. 권한이 바뀌면 화면은 다음 대기 확인 때 조회를 멈춥니다. 다른 모드로 새로 요청하지 않은 채 권한을 복구하면 기존 대기 건을 다시 인수할 수 있습니다. 긴급 중단 시에는 GPU 작업 프로세스도 중지합니다. 웹을 이전 Vercel 배포로 되돌려도 계정 데이터와 허용 목록은 유지됩니다.
 
 **연결 경로 전환**은 홈서버의 `gpu.toml`에서 `network`만 `"lan"` 또는 `"tailscale"`로 바꾸면 다음 작업 조회부터 반영됩니다. 환경 변수 `JOBTRACK_LLM_NETWORK`가 있으면 파일보다 우선합니다. 경로 전환에는 DB 변경과 웹 재배포가 필요 없습니다. 선택한 경로로 연결하지 못하면 다른 경로나 Bedrock으로 전송하지 않습니다. 연결 복구 후 실패한 공고의 상세 화면에서 다시 시도합니다.
 
@@ -127,6 +128,7 @@ psql -X -v ON_ERROR_STOP=1 \
   -f supabase/migrations/002_skills.sql \
   -f supabase/migrations/003_analysis.sql \
   -f supabase/migrations/004_local_analysis.sql \
+  -f supabase/migrations/005_recommendations.sql \
   -f deploy/worker-role.sql \
   -f supabase/tests/ownership.sql \
   -f supabase/tests/skills.sql
@@ -152,7 +154,7 @@ psql -X -v ON_ERROR_STOP=1 \
 
 ### 데이터 복사와 전환
 
-원본은 최소 002까지, 대상은 004까지 적용합니다. 원본은 전체 행을 읽을 수 있고 대상은 전체 행을 삽입할 수 있는 이전 전용 접속을 사용합니다. 계정별 UUID를 먼저 대상 `auth.users(id)`에 등록합니다. 두 연결 문자열은 서버의 `JOBTRACK_SOURCE_DATABASE_URL`과 `JOBTRACK_TARGET_DATABASE_URL`로 주입합니다. 시스템에 libpq가 필요합니다.
+원본은 최소 002까지, 대상은 005까지 적용합니다. 원본은 전체 행을 읽을 수 있고 대상은 전체 행을 삽입할 수 있는 이전 전용 접속을 사용합니다. 계정별 UUID를 먼저 대상 `auth.users(id)`에 등록합니다. 두 연결 문자열은 서버의 `JOBTRACK_SOURCE_DATABASE_URL`과 `JOBTRACK_TARGET_DATABASE_URL`로 주입합니다. 시스템에 libpq가 필요합니다.
 
 ```bash
 uv run --python 3.11 deploy/transfer.py

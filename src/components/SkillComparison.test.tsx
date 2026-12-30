@@ -180,3 +180,54 @@ test('does not render unsafe or unrelated course links', () => {
   show({ ...analysis, courses })
   expect(screen.queryByRole('link', { name: /EKS 입문/ })).toBeNull()
 })
+
+test('hides a cached Kubernetes course after an alias closes the gap', () => {
+  show({ ...analysis, owned_skills: ['AWS', 'Linux', 'k8s'] })
+  expect(screen.getByRole('heading', { name: '필수 3/3' })).toBeDefined()
+  expect(screen.queryByRole('link', { name: /EKS 입문/ })).toBeNull()
+  expect(screen.queryByText(course.reason)).toBeNull()
+  expect(screen.getByText(/현재 추천할 과정이 없어요/)).toBeDefined()
+})
+
+test('keeps confirmed preferred gaps in order with their own reasons after filtering', () => {
+  const preferred = { ...analysis.skills[0], type: 'preferred' as const }
+  show({
+    ...analysis, owned_skills: ['AWS', 'Linux', '쿠버네티스'],
+    skills: [...analysis.skills, { ...preferred, normalized: 'Git' }, { ...preferred, normalized: 'Docker' },
+      { ...preferred, normalized: 'Go', confidence: 'uncertain' }],
+    courses: [course,
+      { ...course, step: 2, skill: 'Git', title: 'Git 실습', reason: '버전 관리' },
+      { ...course, step: 3, skill: 'Go', title: 'Go 실습' },
+      { ...course, step: 4, skill: 'Docker', title: 'Docker 실습', reason: '컨테이너 관리' }],
+  })
+  expect(screen.getAllByRole('listitem').filter(item => item.querySelector('h4')).map(item => item.textContent))
+    .toEqual(['1단계 · GitGit 실습버전 관리교육과정 열기', '2단계 · DockerDocker 실습컨테이너 관리교육과정 열기'])
+})
+
+test('offers an explicit refresh for a legacy recommendation without starting it on read', () => {
+  show({ ...analysis, recommendations_stale: true, canonical_owned_skills: null })
+  expect(screen.queryByText(course.title)).toBeNull()
+  expect(screen.queryByText('먼저 채울 기술')).toBeNull()
+  expect(request).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '추천 갱신' }))
+  expect(request).toHaveBeenCalledOnce()
+})
+
+test('uses worker names for aliases outside the public list in both scores and courses', () => {
+  show({
+    ...analysis, owned_skills: ['AWS', 'Linux(Ubuntu)', 'Kubernetes'],
+    canonical_owned_skills: ['AWS', 'Linux', 'Kubernetes'],
+    courses: [{ ...course, skill: 'Linux', title: 'Linux 실습' }],
+  })
+  expect(screen.getByRole('heading', { name: '필수 3/3' })).toBeDefined()
+  expect(screen.queryByText('미보유')).toBeNull()
+  expect(screen.queryByText('Linux 실습')).toBeNull()
+  expect(screen.getByText(/현재 추천할 과정이 없어요/)).toBeDefined()
+})
+
+test('does not show a previous profile score while new comparison names are pending', () => {
+  show({ ...analysis, owned_skills: ['Linux(Ubuntu)'], canonical_owned_skills: null, recommendation_status: 'pending' })
+  expect(screen.queryByText('먼저 채울 기술')).toBeNull()
+  expect(screen.queryByText('보유 기술 입력 필요')).toBeNull()
+  expect(screen.getByText(/과정을 찾는 중/)).toBeDefined()
+})

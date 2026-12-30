@@ -74,11 +74,19 @@ def verified_skills(text: str, rows: list[dict], mode: str) -> list[dict]:
     return _unique(skills)
 
 
+def canonical_owned_skills(owned: list[str] | None) -> list[str] | None:
+    """Resolve personal aliases without modifying the profile or shared extraction."""
+    if owned is None:
+        return None
+    return [_canonical(value) for value in owned]
+
+
 def gap_skills(skills: list[dict], owned_skills: list[str] | None) -> list[str]:
     """Prioritize required gaps within SkillPath's per-call recommendation limit."""
-    if owned_skills is None:
+    names = canonical_owned_skills(owned_skills)
+    if names is None:
         return []
-    owned = {_canonical(value).lower() for value in owned_skills}
+    owned = {name.lower() for name in names}
     confirmed = [
         row
         for row in _unique(skills)

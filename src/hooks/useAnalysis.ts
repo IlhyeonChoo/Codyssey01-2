@@ -47,14 +47,25 @@ export function useAnalysis({ id, user_id, updated_at }: Job) {
       }
     }
 
-    async function load(selected?: AnalysisMode) {
+    async function load(previousMode?: AnalysisMode) {
+      let mode: AnalysisMode
       try {
-        const mode = selected ?? await resolveAnalysisMode()
-        if (!active) return
+        mode = await resolveAnalysisMode()
+      } catch {
+        fail('분석 권한을 불러오지 못했어요. 다시 시도해 주세요.')
+        return
+      }
+      if (!active) return
+      if (previousMode && previousMode !== mode) {
+        fail('분석 권한이 변경되어 이전 결과 조회를 중단했어요. 다시 시도하면 현재 가능한 분석 방식을 확인할 수 있어요.')
+        return
+      }
+      try {
         const data = await readAnalysis(id, updated_at, mode)
         if (!active) return
         // Bind the action to the same account, posting version and mode as the notice.
-        const canRequest = !data || data.status === 'failed' || data.recommendation_status === 'failed'
+        const canRequest = !data || data.recommendations_stale ||
+          data.status === 'failed' || data.recommendation_status === 'failed'
         setState({ key: current, data, mode, error: null, submit: canRequest ? () => submit(mode) : undefined })
         if (data?.status === 'pending' || data?.recommendation_status === 'pending') {
           timer = window.setTimeout(() => load(mode), delay)

@@ -21,8 +21,10 @@ export type Analysis = {
   mode: AnalysisMode | null
   skills: Skill[]
   recommendation_status: 'pending' | 'failed' | 'ready' | 'unsupported' | 'unconfigured' | 'empty' | null
+  recommendations_stale?: boolean
   courses: Course[]
   owned_skills: string[] | null
+  canonical_owned_skills?: string[] | null
 }
 
 export type ComparedSkill = Skill & { owned: boolean | null }
@@ -42,7 +44,10 @@ export function compareSkills(analysis: Analysis) {
     if (name && (!previous || priority(skill) > priority(previous))) best.set(name, skill)
   }
 
-  const owned = analysis.owned_skills && new Set(analysis.owned_skills.map(skillKey))
+  // Older APIs omit the key. An explicit null means no current comparison yet.
+  const names = analysis.canonical_owned_skills === undefined
+    ? analysis.owned_skills : analysis.canonical_owned_skills
+  const owned = names && new Set(names.map(skillKey))
   const required: ComparedSkill[] = []
   const preferred: ComparedSkill[] = []
   const uncertain: Skill[] = []

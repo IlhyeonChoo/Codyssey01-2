@@ -74,7 +74,7 @@ cp -n .env.example .env.local
 ```
 
 1. 전용 Supabase 테스트 프로젝트에서 [이메일 가입](https://supabase.com/docs/guides/auth/general-configuration)을 허용합니다. 익명 로그인은 끕니다.
-2. SQL Editor에서 [001 개인 공고](supabase/migrations/001_personal.sql) → [002 보유 기술](supabase/migrations/002_skills.sql) → [003 분석](supabase/migrations/003_analysis.sql) → [004 개인 GPU](supabase/migrations/004_local_analysis.sql) 순으로 각 파일을 한 번씩 실행합니다. 이미 적용한 파일은 건너뜁니다.
+2. SQL Editor에서 [001 개인 공고](supabase/migrations/001_personal.sql) → [002 보유 기술](supabase/migrations/002_skills.sql) → [003 분석](supabase/migrations/003_analysis.sql) → [004 개인 GPU](supabase/migrations/004_local_analysis.sql) → [005 개인별 추천 갱신](supabase/migrations/005_recommendations.sql) 순으로 각 파일을 한 번씩 실행합니다. 이미 적용한 파일은 건너뜁니다.
 3. 테스트 프로젝트에서 [기본 소유권](supabase/tests/ownership.sql)과 [보유 기술·분석 권한](supabase/tests/skills.sql)을 검사합니다.
    두 임시 사용자로 본인 행 접근과 타인 행 차단을 검사합니다. 테스트는 성공 시 전체 트랜잭션을 롤백합니다.
 4. 프로젝트의 Connect와 [API Keys](https://supabase.com/docs/guides/api/api-keys)에서 확인한 값을 아래 이름으로 `.env.local`에 입력합니다.
@@ -246,7 +246,7 @@ npm test -- --run
 npm run build
 ```
 
-로컬 프론트엔드 테스트 171건과 타입 검사, 프로덕션 빌드가 통과했습니다.
+2026-12-31 로컬 검증에서 프론트엔드 테스트 211건, Python 테스트 38건(격리 DB 통합 12건 포함), SQL 검증 2종, 타입 검사와 프로덕션 빌드가 통과했습니다. 이번 변경은 운영 환경에 배포하지 않았습니다.
 [폼 검증과 저장 재시도](src/pages/JobForm.test.tsx), [늦은 응답 무시](src/hooks/useJobs.test.tsx),
 [필터와 집계 갱신](src/pages/Jobs.test.tsx)을 각각 테스트합니다.
 

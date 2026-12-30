@@ -12,10 +12,10 @@ import time
 
 if __package__:
     from .local_llm import LocalLLM
-    from .skillpath import extract, recommend, verified_skills
+    from .skillpath import canonical_owned_skills, extract, recommend, verified_skills
 else:
     from local_llm import LocalLLM
-    from skillpath import extract, recommend, verified_skills
+    from skillpath import canonical_owned_skills, extract, recommend, verified_skills
 
 
 def process_one(db, mode: str, gpu: LocalLLM | None = None) -> str | None:
@@ -31,6 +31,7 @@ def process_one(db, mode: str, gpu: LocalLLM | None = None) -> str | None:
     if work is None:
         return None
     skills = work["skills"]
+    canonical = None
     try:
         if skills is None:
             text = work["text"]
@@ -38,7 +39,8 @@ def process_one(db, mode: str, gpu: LocalLLM | None = None) -> str | None:
                 skills = verified_skills(text, gpu.extract(text), mode)
             else:
                 skills = extract(text, work["posting_id"])
-        status, courses = recommend(work["role"], skills, work["owned_skills"])
+        canonical = canonical_owned_skills(work["owned_skills"])
+        status, courses = recommend(work["role"], skills, canonical)
     except Exception as exc:  # noqa: BLE001 - fail only this lease for provider errors.
         # Do not log the posting, the profile, or upstream response payloads.
         step = "extraction" if skills is None else "recommendation"
@@ -52,7 +54,9 @@ def process_one(db, mode: str, gpu: LocalLLM | None = None) -> str | None:
             mode,
             Jsonb(skills) if skills is not None else None,
             status,
-            Jsonb(courses),
+            Jsonb(
+                {"version": 1, "courses": courses, "canonical_owned_skills": canonical}
+            ),
         ),
     ).fetchone()[0]
     if not saved:

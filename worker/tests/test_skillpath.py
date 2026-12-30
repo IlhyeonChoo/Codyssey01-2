@@ -207,3 +207,28 @@ class SkillPathTests(unittest.TestCase):
         self.api.get_recommendations.assert_called_once_with(
             "cloud_engineer", ["Kubernetes"], review=True, review_evidence={}
         )
+
+    def test_comparison_names_and_recommendation_gaps_share_aliases(self) -> None:
+        from worker import skillpath
+
+        self.aliases.normalize_skill.side_effect = {
+            "Linux(Ubuntu)": "Linux",
+            "k8s": "Kubernetes",
+            "쿠버네티스": "Kubernetes",
+        }.get
+        for alias in ("Kubernetes", "k8s", "쿠버네티스"):
+            owned = ["AWS", "Linux(Ubuntu)", alias, "JavaScript", " Custom "]
+            self.assertEqual(gap_skills(self.skills, owned), [])
+            self.assertEqual(
+                skillpath.canonical_owned_skills(owned),
+                ["AWS", "Linux", "Kubernetes", "JavaScript", "Custom"],
+            )
+            self.assertEqual(
+                gap_skills([skill("Java"), skill("Custom")], owned), ["Java"]
+            )
+            self.assertEqual(
+                recommend("cloud_engineer", self.skills, owned), ("empty", [])
+            )
+        self.api.get_recommendations.assert_not_called()
+        self.assertIsNone(skillpath.canonical_owned_skills(None))
+        self.assertEqual(skillpath.canonical_owned_skills([]), [])

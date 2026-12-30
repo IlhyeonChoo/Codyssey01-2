@@ -227,3 +227,66 @@ test('discards an old account save and its pending timer on account change', asy
     vi.useRealTimers()
   }
 })
+
+test('submits a stale recommendation only on explicit refresh', async () => {
+  const job = makeJob({ text: 'AWS' })
+  api.readAnalysis.mockResolvedValueOnce({ status: 'ready', recommendations_stale: true })
+    .mockResolvedValue({ status: 'ready', recommendations_stale: false })
+  const { result } = renderHook(() => useAnalysis(job))
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  expect(api.requestAnalysis).not.toHaveBeenCalled()
+  await act(async () => { await result.current.request() })
+  expect(api.requestAnalysis).toHaveBeenCalledWith(job.id, job.updated_at, 'sample')
+  await waitFor(() => expect(result.current.loading).toBe(false))
+  await act(async () => { await result.current.request() })
+  expect(api.requestAnalysis).toHaveBeenCalledOnce()
+})
+
+test.each(['revoked', 'offline'])('stops polling local work when permission is %s', async reason => {
+  vi.useFakeTimers()
+  try {
+    api.resolveAnalysisMode.mockResolvedValueOnce('local')
+    if (reason === 'offline') api.resolveAnalysisMode.mockRejectedValueOnce(new Error('offline'))
+    api.readAnalysis.mockImplementation(async (_, __, mode) => mode === 'local'
+      ? { mode, status: 'pending' } : null)
+    const job = makeJob({ text: 'AWS' })
+    const { result } = renderHook(() => useAnalysis(job))
+    await act(async () => { await vi.advanceTimersByTimeAsync(180000) })
+    expect(result.current.error).toContain(reason === 'offline' ? '권한을 불러오지 못했어요' : '권한이 변경')
+    expect(result.current.mode).toBeNull()
+    expect(result.current.data).toBeNull()
+    expect(api.resolveAnalysisMode).toHaveBeenCalledTimes(2)
+    await act(async () => { await vi.advanceTimersByTimeAsync(180000) })
+    expect(api.readAnalysis).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    await act(async () => result.current.reload())
+    expect(result.current.mode).toBe('sample')
+    expect(api.requestAnalysis).not.toHaveBeenCalled()
+    await act(async () => { await result.current.request() })
+    expect(api.requestAnalysis).toHaveBeenCalledWith(job.id, job.updated_at, 'sample')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('continues a slow local comparison only while the selected mode is still allowed', async () => {
+  vi.useFakeTimers()
+  try {
+    api.resolveAnalysisMode.mockResolvedValue('local')
+    api.readAnalysis.mockResolvedValue({ mode: 'local', status: 'ready', recommendation_status: 'pending' })
+    const { result, unmount } = renderHook(() => useAnalysis(makeJob({ text: 'AWS' })))
+    await act(async () => { await vi.advanceTimersByTimeAsync(180000) })
+    expect(result.current.mode).toBe('local')
+    expect(api.readAnalysis).toHaveBeenCalledTimes(10)
+    expect(api.resolveAnalysisMode).toHaveBeenCalledTimes(10)
+    api.readAnalysis.mockResolvedValue({ mode: 'local', status: 'ready', recommendation_status: 'empty' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(result.current.data?.recommendation_status).toBe('empty')
+    expect(api.readAnalysis).toHaveBeenCalledTimes(11)
+    expect(api.requestAnalysis).not.toHaveBeenCalled()
+    unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useTodayKst } from '../hooks/useJobs'
-import type { Job, JobInput } from '../lib/jobs'
+import { getJob, type Job, type JobInput } from '../lib/jobs'
 import { Button } from './Button'
 import { DeadlineBadge } from './DeadlineBadge'
 import { FormField } from './FormField'
@@ -68,6 +68,7 @@ export function JobForm({ initialValue, onSubmit }: Props) {
     is_starred: initialValue?.is_starred ?? false,
   }))
   const original = useRef(draft)
+  const lastEdit = useRef<{ draft: typeof draft; fields: (keyof JobInput)[] } | null>(null)
   const [errors, setErrors] = useState<Errors>({})
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -117,11 +118,31 @@ export function JobForm({ initialValue, onSubmit }: Props) {
     try {
       let job: Job
       if (initialValue) {
-        // Compare the original form values before normalizing untouched fields.
-        const changed = (Object.keys(draft) as (keyof JobInput)[])
-          .filter(key => draft[key] !== original.current[key])
-        const patch = Object.fromEntries(changed.map(key => [key, input[key]]))
-        job = changed.length ? await onSubmit(patch) : initialValue
+        // Resolve only the last uncertain write and edits made since then.
+        // A failed lookup must not replace the retry snapshot.
+        const previous = lastEdit.current
+        const latest = previous ? await getJob(initialValue.id) : initialValue
+        controller.signal.throwIfAborted()
+        if (!latest || latest.user_id !== initialValue.user_id) throw new Error('Job unavailable')
+        const baseline = previous?.draft ?? original.current
+        const fields = new Set(previous?.fields)
+        for (const key of Object.keys(draft) as (keyof JobInput)[]) {
+          if (draft[key] !== baseline[key]) fields.add(key)
+        }
+        const patch: Partial<JobInput> = {}
+        for (const key of fields) {
+          const value = draft[key] === original.current[key] ? initialValue[key] : input[key]
+          if (JSON.stringify(value) !== JSON.stringify(latest[key])) {
+            Object.assign(patch, { [key]: value })
+          }
+        }
+        const sent = Object.keys(patch) as (keyof JobInput)[]
+        if (sent.length) {
+          lastEdit.current = { draft, fields: sent }
+          job = await onSubmit(patch)
+        } else {
+          job = latest
+        }
       } else {
         job = await onSubmit(input, controller.signal)
       }

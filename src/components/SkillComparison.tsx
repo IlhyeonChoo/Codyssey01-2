@@ -80,20 +80,26 @@ function CourseLink({ course }: { course: Course }) {
   )
 }
 
-function Recommendations({ data, retry }: { data: Analysis; retry: () => void }) {
+function Recommendations({ data, missing, retry }: {
+  data: Analysis
+  missing: ComparedSkill[]
+  retry: () => void
+}) {
   const status = data.recommendation_status
   if (status === 'failed') return <ErrorState message="과정 추천 실패" onRetry={retry} />
   if (status === 'unsupported') return <p className="muted">과정 추천을 지원하지 않는 직무예요.</p>
   if (status === 'pending') return <Loading label="과정을 찾는 중…" />
-  if (status !== 'ready' || !data.courses.length) {
+  const gaps = new Set(missing.map(skill => skillKey(skill.normalized)))
+  const courses = data.courses.filter(course => gaps.has(skillKey(course.skill)))
+  if (status !== 'ready' || !courses.length) {
     return <p className="muted">현재 추천할 과정이 없어요.</p>
   }
 
   return (
     <ol className={styles.courses}>
-      {data.courses.map(course => (
+      {courses.map((course, index) => (
         <li key={course.step} className="panel">
-          <span className={styles.step}>{course.step}단계 · {course.skill}</span>
+          <span className={styles.step}>{index + 1}단계 · {course.skill}</span>
           <h4>{course.title}</h4>
           <p className="muted">{course.reason}</p>
           <CourseLink course={course} />
@@ -167,7 +173,15 @@ function AnalysisResults({ job }: { job: Job }) {
       {data.owned_skills !== null && (
         <div className={styles.recommendations}>
           <h3>AWS Skill Builder 추천 순서</h3>
-          <Recommendations data={data} retry={request} />
+          {data.recommendations_stale && (
+            <div className="actions">
+              <span>추천 기준이 바뀌었어요. 기존 추출 결과로 보유 기술을 비교하고 추천을 다시 계산할 수 있어요.</span>
+              <button type="button" onClick={request}>추천 갱신</button>
+            </div>
+          )}
+          {!(data.recommendations_stale && data.canonical_owned_skills === null) && (
+            <Recommendations data={data} missing={missing} retry={request} />
+          )}
         </div>
       )}
     </>

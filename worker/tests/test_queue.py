@@ -298,3 +298,94 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(self.read(job)["skills"], [])
         self.assertFalse(self.process())
         self.assertIsNotNone(self.scalar("select jobtrack_private.claim('live')"))
+
+    def test_refreshes_legacy_recommendations_once_without_gpu_or_cross_account_changes(
+        self,
+    ):
+        from psycopg.types.json import Jsonb
+
+        other = self.queue(self.b, ["AWS", "Linux"])
+        self.assertEqual(self.process(), "finished")
+        before = self.read(other)
+        self.assertTrue(before["courses"])
+        job = self.queue(self.a, ["AWS", "Linux", "k8s"])
+        self.request(job, "local")
+        work = self.scalar("select jobtrack_private.claim('local')")
+        # The old worker supplied a plain array of courses.
+        self.assertTrue(
+            self.scalar(
+                "select jobtrack_private.finish(%s,'local',%s,'ready',%s)",
+                (work["lease"], Jsonb(before["skills"]), Jsonb(before["courses"])),
+            )
+        )
+        self.db.execute(
+            "update public.profiles set owned_skills=owned_skills where user_id=%s",
+            (self.a,),
+        )
+        legacy = self.read(job)
+        self.assertTrue(legacy["courses"])
+        self.request(job, "local")
+        self.assertEqual(self.read(job)["recommendation_status"], "pending")
+        self.assertTrue(legacy["recommendations_stale"])
+        self.assertEqual(self.read(job)["skills"], legacy["skills"])
+        gpu = Mock()
+        self.assertEqual(run.process_one(self.db, "local", gpu), "finished")
+        updated = self.read(job)
+        self.assertFalse(updated["recommendations_stale"])
+        self.assertEqual(updated["courses"], [])
+        self.assertEqual(updated["recommendation_status"], "empty")
+        self.request(job, "local")
+        self.assertEqual(self.read(job), updated)
+        self.assertIsNone(run.process_one(self.db, "local", gpu))
+        gpu.extract.assert_not_called()
+        self.account(self.b)
+        self.assertEqual(self.read(other), before)
+
+    def test_private_comparison_names_do_not_leak_through_shared_extraction(self):
+        owned = ["AWS", "Linux(Ubuntu)", "쿠버네티스"]
+        first = self.queue(self.a, owned, shared=True)
+        self.assertEqual(self.process(), "finished")
+        result = self.read(first)
+        self.assertEqual(result["owned_skills"], owned)
+        self.assertEqual(result["recommendation_status"], "empty")
+        self.assertEqual(
+            result.get("canonical_owned_skills"), ["AWS", "Linux", "Kubernetes"]
+        )
+        second = self.queue(self.b, [], shared=True)
+        with patch.object(run, "extract") as extract:
+            self.assertEqual(self.process(), "finished")
+            extract.assert_not_called()
+        other = self.read(second)
+        self.assertEqual(other["canonical_owned_skills"], [])
+        self.assertEqual(result["skills"], other["skills"])
+        self.assertNotIn("owned", json.dumps(other["skills"]))
+        self.account(self.a)
+        self.db.execute(
+            "update public.profiles set owned_skills=null where user_id=%s", (self.a,)
+        )
+        self.assertIsNone(self.read(first)["canonical_owned_skills"])
+        self.assertEqual(self.process(), "finished")
+        self.assertIsNone(self.read(first)["canonical_owned_skills"])
+
+    def test_restoring_permission_releases_an_unclaimed_local_request(self):
+        job = self.queue(self.a, [])
+        self.request(job, "local")
+        self.db.execute(
+            "delete from jobtrack_private.local_analysis_users where user_id=%s",
+            (self.a,),
+        )
+        gpu = Mock()
+        gpu.extract.return_value = []
+        self.assertIsNone(run.process_one(self.db, "local", gpu))
+        gpu.extract.assert_not_called()
+        self.assertEqual(self.read(job)["status"], "pending")
+        self.assertIsNone(self.process())
+        self.db.execute(
+            "insert into jobtrack_private.local_analysis_users(user_id) values (%s)",
+            (self.a,),
+        )
+        self.assertEqual(run.process_one(self.db, "local", gpu), "finished")
+        self.assertIsNone(run.process_one(self.db, "local", gpu))
+        gpu.extract.assert_called_once_with(self.body)
+        self.assertEqual(self.read(job)["mode"], "local")
+        self.assertEqual(self.read(job)["status"], "ready")

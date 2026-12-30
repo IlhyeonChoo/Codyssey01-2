@@ -267,3 +267,81 @@ test('keeps another tab’s stage when saving only the memo', async () => {
   expect(latest).toMatchObject({ stage: '면접', memo: '면접 준비' })
   expect(api.updateJob).toHaveBeenCalledWith(initial.id, { memo: '면접 준비' })
 })
+
+function loseEditResponse(losses = 1) {
+  let saved = makeJob({ memo: 'A' })
+  api.getJob.mockImplementation(async () => saved)
+  api.updateJob.mockImplementation(async (_, patch) => {
+    saved = { ...saved, ...patch }
+    if (api.updateJob.mock.calls.length <= losses) throw new Error('Response lost')
+    return saved
+  })
+  open(`/jobs/${saved.id}/edit`)
+  return {
+    read: () => saved,
+    interview: () => { saved = { ...saved, stage: '면접' } },
+  }
+}
+
+test('restores the original memo after a lost response without undoing another tab’s stage', async () => {
+  const server = loseEditResponse()
+  await screen.findByDisplayValue('A')
+  change(/개인 메모/, 'B')
+  submit()
+  await screen.findByRole('alert')
+  expect(server.read().memo).toBe('B')
+  server.interview()
+  change(/개인 메모/, 'A')
+  change(/지역/, '서울')
+  submit()
+  await screen.findByRole('heading', { name: server.read().title })
+  expect(server.read()).toMatchObject({ memo: 'A', stage: '면접', region: '서울' })
+  expect(api.updateJob).toHaveBeenLastCalledWith(server.read().id, { memo: 'A', region: '서울' })
+  expect(screen.getByText('A')).toBeDefined()
+})
+
+test('keeps the reverted draft on a failed retry lookup and retries the same field', async () => {
+  const server = loseEditResponse()
+  await screen.findByDisplayValue('A')
+  change(/개인 메모/, 'B')
+  submit()
+  await screen.findByRole('alert')
+  change(/개인 메모/, 'A')
+  api.getJob.mockRejectedValueOnce(new Error('Offline'))
+  submit()
+  await screen.findByRole('alert')
+  expect(screen.getByDisplayValue('A')).toBeDefined()
+  expect(api.updateJob).toHaveBeenCalledOnce()
+  submit()
+  await screen.findByRole('heading', { name: server.read().title })
+  expect(server.read().memo).toBe('A')
+})
+
+test('does not resend an edit already applied before a lost response', async () => {
+  const server = loseEditResponse()
+  await screen.findByDisplayValue('A')
+  change(/개인 메모/, 'B')
+  submit()
+  await screen.findByRole('alert')
+  submit()
+  await screen.findByRole('heading', { name: server.read().title })
+  expect(screen.getByText('B')).toBeDefined()
+  expect(api.updateJob).toHaveBeenCalledOnce()
+})
+
+test('does not reclaim a confirmed field after a second unrelated response loss', async () => {
+  const server = loseEditResponse(2)
+  await screen.findByDisplayValue('A')
+  change(/지원 단계/, '지원 완료')
+  submit()
+  await screen.findByRole('alert')
+  expect(server.read().stage).toBe('지원 완료')
+  change(/개인 메모/, 'B')
+  submit()
+  await screen.findByRole('alert')
+  expect(api.updateJob).toHaveBeenLastCalledWith(server.read().id, { memo: 'B' })
+  server.interview()
+  submit()
+  await screen.findByRole('heading', { name: server.read().title })
+  expect(server.read()).toMatchObject({ memo: 'B', stage: '면접' })
+})
